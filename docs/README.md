@@ -1,6 +1,20 @@
 # Financial Operating System (FOS) Specification Suite
 
-Welcome to the official, authoritative specification repository for the Financial Operating System (FOS) / Artha.
+> **This is the pre-implementation vision/spec archive, not the current
+> source of truth.** It was written before (and independently of) the
+> shipped implementation and has not been kept in sync with it — several
+> of its documents describe a system shape (e.g. MMEx as an ongoing
+> sync source, a Monthly Snapshot planning dataset) that the actual
+> codebase no longer matches. For an accurate, currently-maintained
+> description of the as-built system, see
+> [`Architecture/`](file:///d:/AI/Antigravity/Artha/Architecture/) —
+> per `CLAUDE.md`, that is the authoritative architecture documentation
+> set, tracked session-by-session in `Architecture/16-Session-Log.md`.
+> Treat this folder as historical product vision and a source of ideas
+> to validate before acting on, not as ground truth about what exists
+> today.
+
+Welcome to the original specification repository for the Financial Operating System (FOS) / Artha.
 
 ## Project Vision
 FOS is a localized, secure, and metadata-driven personal wealth manager, budget planner, and reward optimization calculator. It provides a cohesive, unified dashboard of net worth, cash flow trajectories, asset allocation, loan reduction strategies, and rewards maximization.

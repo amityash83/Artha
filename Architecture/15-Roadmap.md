@@ -157,6 +157,37 @@ request rather than a pre-existing documented gap:
   earlier session — this pipeline just automates building/publishing
   those images.
 
+## Backlog
+
+Genuinely open items — no vendor decision, no owning session, no
+committed timeline. Distinct from the shipped phases above.
+
+- **Live NAV/stock price feed integration for Investments** (referenced
+  in Phase 2 above). Would change `current_value` from user-entered to
+  fetched — a real design decision about data trust, not just a wiring
+  task. Needs a vendor/API-key decision the user hasn't made.
+- **Decision Engine layering** (Policy Engine → Decision Engine →
+  Recommendation Engine, instead of today's one `generate_recommendations()`
+  monolith). Surfaced in `docs/18-Architecture-Review-and-Refactoring.md`
+  §1/§2/§6; the more concrete, already-verified version of this gap is
+  `14-Decision-Engine.md`'s Known Gaps entry on goal-matching-by-substring
+  — start there if this gets picked up, since it's a scoped, low-risk
+  slice of the larger layering idea rather than the whole refactor at once.
+- **Formula library / eliminate the Python↔TypeScript reward-math
+  duplication**: `resolve_reward_rate` in `backend/calculations.py` and
+  its hand-ported twin in `CreditCards.tsx`'s `calculatorRecommendations`
+  compute the same reward-points logic independently — confirmed to
+  actually drift out of sync during the pooled-reward-cap work (had to
+  be hand-ported a second time). `docs/18-...md` §5 proposes a docs-only
+  formula library; the sharper fix is a real single-source-of-truth for
+  this specific calculation (e.g. the backend becoming the only place
+  it's computed, with the frontend calling it, or a generated/shared
+  TS port) rather than two documents describing two implementations.
+- **Config-over-code audit**: re-check `hardcoded_vs_dynamic.md` against
+  the current `financial_rules` table for thresholds that could move to
+  DB-configuration but haven't yet (`docs/18-...md` §8). Largely already
+  the house pattern — this is a cleanup pass, not a new mechanism.
+
 ## Explicitly Not Planned
 
 Per `00-Project-Constitution.md`'s Non-Scope: transaction-level
