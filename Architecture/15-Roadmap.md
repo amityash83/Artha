@@ -169,10 +169,12 @@ committed timeline. Distinct from the shipped phases above.
 - **Decision Engine layering** (Policy Engine → Decision Engine →
   Recommendation Engine, instead of today's one `generate_recommendations()`
   monolith). Surfaced in `docs/18-Architecture-Review-and-Refactoring.md`
-  §1/§2/§6; the more concrete, already-verified version of this gap is
-  `14-Decision-Engine.md`'s Known Gaps entry on goal-matching-by-substring
-  — start there if this gets picked up, since it's a scoped, low-risk
-  slice of the larger layering idea rather than the whole refactor at once.
+  §1/§2/§6. The scoped, low-risk slice of this — goal-matching-by-substring
+  in `14-Decision-Engine.md`'s Known Gaps — is **done**: goals now carry a
+  real `category_id` against seeded Emergency Fund/Insurance Reserve/Villa
+  Fund categories, with a backfill for pre-existing goals and full test
+  coverage (`backend/tests/test_decision_engine.py`). The larger
+  three-layer split itself is still open.
 - **Formula library / eliminate the Python↔TypeScript reward-math
   duplication**: `resolve_reward_rate` in `backend/calculations.py` and
   its hand-ported twin in `CreditCards.tsx`'s `calculatorRecommendations`

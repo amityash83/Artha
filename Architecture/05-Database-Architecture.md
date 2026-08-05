@@ -82,7 +82,11 @@ product just because a new instrument type is introduced.
 - `goals` — `id`, `name` (UNIQUE), `target_amount`, `current_amount`,
   `monthly_contribution`, `target_date`, `priority` (default
   `'Medium'`), `expected_return`, `inflation` (default 6.0),
-  `funding_sources_json`.
+  `funding_sources_json`, `category_id` → `categories` (nullable;
+  identifies a goal's purpose — Emergency Fund/Insurance Reserve/Villa
+  Fund are seeded `Goal`-entity_type categories `decision_engine.py`
+  matches on, replacing an earlier substring-match-on-name approach —
+  see `14-Decision-Engine.md`).
 - `transactions` — `id`, `source_ref_type` CHECK IN (`Account`,`Asset`,
   `None`), `source_ref_id`, `dest_ref_type` CHECK IN (`Account`,`Asset`,
   `None`), `dest_ref_id`, `type` CHECK IN (`Credit`,`Debit`,`Transfer`,

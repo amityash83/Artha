@@ -71,12 +71,14 @@ real explain-vs-calculate AI layer would attach, if built.
 - `no_villa_equity` is a stored rule with zero enforcement code — a rule
   that exists but the "decision" it's supposed to gate never actually
   checks it (see `06-Business-Rules-Engine.md`).
-- Goal-specific checks (emergency fund, insurance reserve, villa fund)
-  match by **substring search on the goal's name** (`"emergency" in
-  g["name"].lower()`) rather than a structured goal-type/category field
-  — a user naming a goal anything without that exact substring gets no
-  special-cased check, and this is fragile to typos/renames. This is a
-  real implementation detail, not a hypothetical edge case.
+- ~~Goal-specific checks (emergency fund, insurance reserve, villa fund)
+  match by substring search on the goal's name~~ **Fixed.** They now
+  match by `goals.category_id` against three seeded `Goal`-entity_type
+  categories (Emergency Fund / Insurance Reserve / Villa Fund) — see
+  `db.py`'s `goals.category_id` migration (with a one-time backfill for
+  pre-existing name-matched goals) and the updated queries in
+  `decision_engine.py`. A goal with no matching category simply gets no
+  special-cased check, same as the old "goal not found" fallback.
 - Recommendations recompute fully on every `/api/init` call — fine at
   current data volumes, but there's no caching/memoization if this ever
   becomes a performance concern with a much larger transaction/asset

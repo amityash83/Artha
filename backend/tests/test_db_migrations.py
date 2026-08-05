@@ -139,3 +139,63 @@ def test_init_db_converts_manual_statement_spend_to_dated_transaction_once(test_
     )
     assert cur.fetchone()["c"] == 1
     conn.close()
+
+
+def test_init_db_seeds_goal_categories(initialized_db):
+    # decision_engine.py's emergency/insurance/villa checks now match goals by
+    # category_name rather than substring-searching the free-text name — these
+    # three must exist as real Goal categories for that to work at all.
+    conn = initialized_db
+    cur = conn.cursor()
+    cur.execute("SELECT name FROM categories WHERE entity_type = 'Goal'")
+    names = {row["name"] for row in cur.fetchall()}
+    assert names == {"Emergency Fund", "Insurance Reserve", "Villa Fund"}
+
+
+def test_init_db_backfills_category_id_for_legacy_name_matched_goals(test_db_path):
+    # A goal created before goals.category_id existed relied entirely on
+    # substring-matching its name. The one-time backfill must assign the
+    # matching new Goal category so it keeps being specially tracked, without
+    # ever touching a goal whose category was already explicitly set.
+    db.init_db()
+    conn = db.get_db_connection()
+    cur = conn.cursor()
+    cur.execute("INSERT INTO goals (name, target_amount) VALUES ('My Emergency Fund', 500000)")
+    legacy_emergency_id = cur.lastrowid
+    cur.execute("INSERT INTO goals (name, target_amount) VALUES ('Villa Down Payment', 2000000)")
+    legacy_villa_id = cur.lastrowid
+    # A goal whose name would match "insurance" but already has an explicit
+    # (different) category set - the backfill must never overwrite this.
+    cur.execute("SELECT id FROM categories WHERE name = 'Villa Fund'")
+    villa_cat_id = cur.fetchone()["id"]
+    cur.execute(
+        "INSERT INTO goals (name, target_amount, category_id) VALUES ('Insurance-adjacent Villa Goal', 100000, ?)",
+        (villa_cat_id,),
+    )
+    already_categorized_id = cur.lastrowid
+    conn.commit()
+    conn.close()
+
+    db.init_db()  # runs the backfill
+    conn = db.get_db_connection()
+    cur = conn.cursor()
+
+    cur.execute("SELECT c.name FROM goals g JOIN categories c ON g.category_id = c.id WHERE g.id = ?", (legacy_emergency_id,))
+    assert cur.fetchone()["name"] == "Emergency Fund"
+
+    cur.execute("SELECT c.name FROM goals g JOIN categories c ON g.category_id = c.id WHERE g.id = ?", (legacy_villa_id,))
+    assert cur.fetchone()["name"] == "Villa Fund"
+
+    # Already had an explicit category (Villa Fund) despite a name that would
+    # also match "insurance" - must stay exactly as the user set it.
+    cur.execute("SELECT c.name FROM goals g JOIN categories c ON g.category_id = c.id WHERE g.id = ?", (already_categorized_id,))
+    assert cur.fetchone()["name"] == "Villa Fund"
+    conn.close()
+
+    db.init_db()  # second run must not change anything further
+    conn = db.get_db_connection()
+    cur = conn.cursor()
+    cur.execute("SELECT category_id FROM goals WHERE id = ?", (legacy_emergency_id,))
+    emergency_cat_id = cur.fetchone()["category_id"]
+    conn.close()
+    assert emergency_cat_id is not None

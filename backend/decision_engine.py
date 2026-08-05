@@ -45,10 +45,13 @@ def generate_recommendations(conn) -> list:
     total_loans_outstanding = sum(row["outstanding"] for row in loans)
     
     # 4. Fetch Goals — current_amount derived from linked holdings when any exist
-    # (matching /api/init), else the manually-entered stored value.
+    # (matching /api/init), else the manually-entered stored value. category_name
+    # (joined from goals.category_id) is how the checks below identify a goal's
+    # purpose — see the Check 1/2/5 comments for why this replaced matching on
+    # the user's free-text name.
     cursor.execute("""
         SELECT
-            name, target_amount,
+            g.name, g.target_amount,
             CASE WHEN EXISTS (SELECT 1 FROM goal_holdings gh WHERE gh.goal_id = g.id)
                 THEN COALESCE(
                     (
@@ -60,15 +63,22 @@ def generate_recommendations(conn) -> list:
                 )
                 ELSE g.current_amount
             END AS current_amount,
-            monthly_contribution, target_date as expected_completion, priority
+            g.monthly_contribution, g.target_date as expected_completion, g.priority,
+            cat.name as category_name
         FROM goals g
+        LEFT JOIN categories cat ON g.category_id = cat.id
     """)
     goals = cursor.fetchall()
     
     recs = []
     
     # Check 1: General Liquidity / Emergency Fund Rule
-    emergency_goal = next((g for g in goals if "emergency" in g["name"].lower()), None)
+    # Matches by category_name (goals.category_id -> the seeded "Emergency
+    # Fund" Goal category), not by substring-searching the goal's free-text
+    # name — a user renaming their goal no longer silently drops out of this
+    # check. See db.py's goals.category_id migration/backfill for how
+    # existing installs' already-named goals get this category assigned.
+    emergency_goal = next((g for g in goals if g["category_name"] == "Emergency Fund"), None)
     if emergency_goal:
         curr_emergency = emergency_goal["current_amount"]
         targ_emergency = emergency_goal["target_amount"]
@@ -109,8 +119,8 @@ def generate_recommendations(conn) -> list:
             "rule_key": "min_emergency_fund"
         })
 
-    # Check 2: Insurance Reserve Rule
-    ins_goal = next((g for g in goals if "insurance" in g["name"].lower()), None)
+    # Check 2: Insurance Reserve Rule (matches by category_name, see Check 1)
+    ins_goal = next((g for g in goals if g["category_name"] == "Insurance Reserve"), None)
     if ins_goal:
         curr_ins = ins_goal["current_amount"]
         targ_ins = ins_goal["target_amount"]
@@ -191,8 +201,8 @@ def generate_recommendations(conn) -> list:
                 "rule_key": "debt_free_liquidity_target"
             })
 
-    # Check 5: Goal specific warnings (e.g. Villa Fund)
-    villa_goal = next((g for g in goals if "villa" in g["name"].lower()), None)
+    # Check 5: Goal specific warnings (e.g. Villa Fund) (matches by category_name, see Check 1)
+    villa_goal = next((g for g in goals if g["category_name"] == "Villa Fund"), None)
     if villa_goal:
         gap = villa_goal["target_amount"] - villa_goal["current_amount"]
         if gap > 0:

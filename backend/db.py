@@ -455,7 +455,8 @@ def init_db():
         priority TEXT DEFAULT 'Medium',
         expected_return REAL DEFAULT 0.0,
         inflation REAL DEFAULT 6.0,
-        funding_sources_json TEXT
+        funding_sources_json TEXT,
+        category_id INTEGER REFERENCES categories(id)
     )
     """)
 
@@ -617,6 +618,22 @@ def init_db():
             print("[Migration] Added is_balance_exempt column to transactions.")
     except Exception as e:
         print("[Migration Warning] transactions category_id/is_balance_exempt column migration error:", e)
+
+    # goals.category_id: replaces decision_engine.py's old substring-matching
+    # ("emergency" in goal.name.lower(), etc.) with a real, structural way to
+    # identify a goal's purpose — a user renaming "Emergency Fund" to "Rainy
+    # Day Stash" no longer silently loses its special-cased tracking/alerts.
+    # Nullable: only goals matching a well-known purpose need one; a custom
+    # goal with no matching category is treated exactly like today's "no
+    # emergency/insurance/villa goal set" fallback path.
+    try:
+        cursor.execute("PRAGMA table_info('goals')")
+        goals_cols_precheck = [col['name'] for col in cursor.fetchall()]
+        if goals_cols_precheck and 'category_id' not in goals_cols_precheck:
+            cursor.execute("ALTER TABLE goals ADD COLUMN category_id INTEGER REFERENCES categories(id)")
+            print("[Migration] Added category_id column to goals.")
+    except Exception as e:
+        print("[Migration Warning] goals category_id column migration error:", e)
 
     # Rewards Tables
     cursor.execute("""
@@ -1050,6 +1067,18 @@ def init_db():
         ('Expense', 'Dining', None),
         ('Expense', 'Rent', None),
         ('Expense', 'Online Shopping', None),
+        # Goals. Only the three decision_engine.py actually special-cases
+        # (emergency fund deficit alerts, insurance reserve tracking, villa
+        # fund shortfall warnings) are seeded here — a goal left uncategorized
+        # (or categorized as something else) just gets no special treatment,
+        # identical to today's "no goal of this type set" fallback. Add more
+        # here only alongside a real decision_engine.py check that consumes
+        # them, matching how Expense categories work (not every category
+        # needs engine logic, but engine logic should never invent its own
+        # category taxonomy instead of using this table).
+        ('Goal', 'Emergency Fund', None),
+        ('Goal', 'Insurance Reserve', None),
+        ('Goal', 'Villa Fund', None),
     ]
 
     for entity_type, name, fields in default_categories:
@@ -1057,6 +1086,32 @@ def init_db():
         INSERT OR IGNORE INTO categories (entity_type, name, fields_definition)
         VALUES (?, ?, ?)
         """, (entity_type, name, fields))
+
+    # One-time backfill: goals created before goals.category_id existed relied
+    # entirely on decision_engine.py's old substring-matching ("emergency" in
+    # name.lower(), etc.) to be specially tracked. Preserve that behavior for
+    # already-existing goals by assigning the matching new Goal category where
+    # the name still matches and no category has been set yet — safe to
+    # re-run every startup (WHERE category_id IS NULL means it only ever
+    # touches a row once, and never overwrites a category the user picked or
+    # changed afterward).
+    try:
+        goal_name_to_category = {
+            'emergency': 'Emergency Fund',
+            'insurance': 'Insurance Reserve',
+            'villa': 'Villa Fund',
+        }
+        for name_substring, category_name in goal_name_to_category.items():
+            cursor.execute("SELECT id FROM categories WHERE name = ? AND entity_type = 'Goal'", (category_name,))
+            cat_row = cursor.fetchone()
+            if not cat_row:
+                continue
+            cursor.execute(
+                "UPDATE goals SET category_id = ? WHERE category_id IS NULL AND LOWER(name) LIKE ?",
+                (cat_row['id'], f'%{name_substring}%')
+            )
+    except Exception as e:
+        print("[Migration Warning] goals category_id backfill error:", e)
 
     # Rewrite fields_definition for existing installs still holding the pre-satellite-table inline
     # field defs, now that Insurance/Credit Card/Mutual Fund type-specific fields live in

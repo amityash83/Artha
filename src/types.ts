@@ -1,7 +1,7 @@
 export interface Category {
   id: number;
   name: string;
-  entity_type: 'Asset' | 'Liability' | 'Income' | 'Expense';
+  entity_type: 'Asset' | 'Liability' | 'Income' | 'Expense' | 'Goal' | 'Account';
   fields_definition: any; // JSON schema or record
   monthly_budget?: number;
 }
@@ -329,6 +329,11 @@ export interface Goal {
   priority?: string;
   funding_sources?: any;
   expected_completion?: string;
+  // Identifies the goal's purpose (Emergency Fund, Insurance Reserve, Villa
+  // Fund) for decision_engine.py's special-cased tracking/alerts. Optional —
+  // a goal with no matching category just gets no special treatment.
+  category_id?: number | null;
+  category_name?: string;
   // Computed fields
   gap?: number;
   months_remaining?: number;

@@ -371,6 +371,7 @@ def get_init_data():
         cursor.execute("""
             SELECT
                 g.*,
+                c.name as category_name,
                 CASE WHEN EXISTS (SELECT 1 FROM goal_holdings gh WHERE gh.goal_id = g.id)
                     THEN COALESCE(
                         (
@@ -383,6 +384,7 @@ def get_init_data():
                     ELSE g.current_amount
                 END AS derived_current_amount
             FROM goals g
+            LEFT JOIN categories c ON g.category_id = c.id
         """)
         goals_raw = cursor.fetchall()
         goals = []

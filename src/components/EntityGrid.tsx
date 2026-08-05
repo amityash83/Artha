@@ -51,6 +51,7 @@ const COMMON_COLUMNS: Record<string, Column[]> = {
   ],
   goals: [
     { label: 'Goal Name', key: 'name' },
+    { label: 'Category', key: 'category_name' },
     { label: 'Target Amount', key: 'target_amount', alignRight: true },
     { label: 'Current Amount', key: 'current_amount', alignRight: true },
     { label: 'Monthly SIP', key: 'monthly_contribution', alignRight: true },
@@ -330,10 +331,14 @@ export const EntityGrid: React.FC<EntityGridProps> = ({
         ? `${API_BASE_URL}/api/entities/${entityType}/${editingEntity.id}`
         : `${API_BASE_URL}/api/entities/${entityType}`;
 
-      // Ensure category_id is set if not 'all'. Accounts are exempt: their category
-      // is nullable and the form offers an explicit "Uncategorized" choice that a
-      // silent fallback here would override.
-      if (entityType !== 'accounts') {
+      // Ensure category_id is set if not 'all'. Accounts and Goals are exempt:
+      // both have a nullable category and the form offers an explicit
+      // "Uncategorized" choice that a silent fallback here would override —
+      // for goals this isn't just cosmetic, since decision_engine.py matches
+      // the emergency-fund/insurance-reserve/villa-fund checks by category,
+      // so silently mis-assigning one would make it drive the wrong goal's
+      // numbers (or share a category with an already-correctly-tagged goal).
+      if (entityType !== 'accounts' && entityType !== 'goals') {
         if (!formData.category_id && selectedCategoryId !== 'all') {
           formData.category_id = selectedCategoryId;
         } else if (!formData.category_id && typeCategories.length > 0) {

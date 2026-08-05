@@ -143,6 +143,12 @@ export const DynamicForm: React.FC<DynamicFormProps> = ({
         }
       }
     } else if (entityType === 'goals') {
+      // Optional — identifies a goal's purpose (Emergency Fund, Insurance
+      // Reserve, Villa Fund) for decision_engine.py's special-cased tracking/
+      // alerts, replacing the old brittle substring-match on the goal's free-
+      // text name. A goal with no matching category just gets no special
+      // treatment, same as today's fallback when none is set.
+      standardFields['category_id'] = 'category_select';
       standardFields['target_amount'] = 'number';
       standardFields['current_amount'] = 'number';
       standardFields['monthly_contribution'] = 'number';
@@ -437,12 +443,14 @@ export const DynamicForm: React.FC<DynamicFormProps> = ({
           }
 
           if (type === 'category_select') {
-            const catEntityType = entityType === 'accounts' ? 'Account' : 'Asset';
+            const catEntityType = entityType === 'accounts' ? 'Account' : entityType === 'goals' ? 'Goal' : 'Asset';
             const assetCategories = categories ? categories.filter((c) => c.entity_type === catEntityType) : [];
-            const catLabel = entityType === 'accounts' ? 'Account Type (Category)' : 'Asset Class (Category)';
-            // assets.category_id is NOT NULL; accounts.category_id is nullable —
-            // an account that fits no defined type may stay uncategorized.
-            const categoryRequired = entityType !== 'accounts';
+            const catLabel = entityType === 'accounts' ? 'Account Type (Category)' : entityType === 'goals' ? 'Goal Type (Category)' : 'Asset Class (Category)';
+            // assets.category_id is NOT NULL; accounts.category_id and
+            // goals.category_id are both nullable — an account or goal that
+            // fits no defined type may stay uncategorized (a goal simply gets
+            // no decision-engine special-casing, same as today's fallback).
+            const categoryRequired = entityType !== 'accounts' && entityType !== 'goals';
             return (
               <div key={k} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                 <label htmlFor={`field-${k}`} style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{catLabel}</label>
