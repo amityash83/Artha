@@ -232,3 +232,30 @@ See `CLAUDE.md` for the full resolution order (`~/.financeos/
 settings.json` → `FINANCE_DB_DIR` env var → dev fallback). Not
 repeated here to avoid two sources of truth on the same operational
 detail — `CLAUDE.md` is authoritative for this specific mechanism.
+
+## App-data folder layout
+
+`backend/db.py` treats the directory containing the active database file
+(`get_db_dir()`) as the root for everything else the app persists to disk —
+there is no separate, independently-configurable "app data root" setting.
+Three sibling folders are created on demand (`os.makedirs(..., exist_ok=True)`)
+by dedicated helpers, all next to `get_db_dir()`:
+
+- `get_documents_dir()` → `<db_dir>/documents` — uploaded document attachments.
+- `get_backups_dir()` → `<db_dir>/backups`, unless `settings.json`'s
+  `custom_backup_dir` is set, in which case that path is used instead. This
+  one function is now the single source of truth for every backup route
+  (`/api/backup/create`, `/api/backup/restore`, `/api/backup/list`, and
+  `/api/backup/auto-run`) — previously `custom_backup_dir` was only honored
+  by the auto-run route, so a configured custom directory's auto-backups
+  were invisible to manual create/list/restore. Fixed by routing all four
+  through `get_backups_dir()`.
+- `get_logs_dir()` → `<db_dir>/logs` — rotating application logs (see
+  `backend/logging_config.py`; `artha.log`, capped at 5MB × 5 backups).
+  Electron's own raw stdout/stderr capture also writes here
+  (`<db_dir>/logs/electron_backend.log`) rather than to a separate location.
+
+"Configurable" for all of the above = the existing Switch Database flow
+(Settings → change database file), which already changes `get_db_dir()` and
+therefore moves the whole bundle — no dedicated app-data-location setting or
+UI exists, or is needed, on top of it.

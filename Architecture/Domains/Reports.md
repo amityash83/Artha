@@ -33,7 +33,7 @@
 This domain has no single dedicated table of its own — it's a UI/operations layer over tables and files owned by other domains:
 - `financial_rules` (owned conceptually by the recommendation engine, edited here).
 - `categories`, `institutions` (shared metadata tables referenced by assets/liabilities/income/expenses/accounts).
-- The SQLite database file itself, plus a `backups/` directory of timestamped copies, plus `~/.financeos/settings.json` (active_db_path, recent_databases, backup preferences) — these are files/settings, not schema.
+- The SQLite database file itself, plus sibling `backups/` (timestamped copies — or wherever `custom_backup_dir` points, honored uniformly by every backup route via `get_backups_dir()`), `documents/`, and `logs/` (rotating `artha.log`) directories, plus `~/.financeos/settings.json` (active_db_path, recent_databases, backup preferences) — these are files/settings, not schema. See `05-Database-Architecture.md`'s "App-data folder layout".
 - No table stores "generated reports" — every export in this domain is generated on demand (client-side CSV from in-memory data, or server-side Excel/streaming response) and not persisted anywhere.
 
 ## Database Schema

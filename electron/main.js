@@ -47,8 +47,15 @@ function startBackend() {
   const fs = require('fs');
   let logStream = null;
   try {
-    fs.mkdirSync(dbDir, { recursive: true });
-    logStream = fs.createWriteStream(path.join(dbDir, 'backend_log.txt'), { flags: 'w' });
+    // Lives under <dbDir>/logs alongside backend.logging_config's
+    // artha.log, rather than directly in dbDir, so both this raw stdout/
+    // stderr capture and Python's own rotated log end up in one place
+    // instead of two different directories. This one is a backstop for
+    // anything before Python's logging is configured, or an outright
+    // process crash — not removed just because Python now logs too.
+    const logsDir = path.join(dbDir, 'logs');
+    fs.mkdirSync(logsDir, { recursive: true });
+    logStream = fs.createWriteStream(path.join(logsDir, 'electron_backend.log'), { flags: 'w' });
     logStream.write(`[INIT] Spawn backend. Path: ${pythonBin}\n`);
     logStream.write(`[INIT] Cwd: ${isDev ? path.join(__dirname, '..') : path.dirname(pythonBin)}\n`);
     logStream.write(`[INIT] Database Dir: ${dbDir}\n`);

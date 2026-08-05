@@ -4,6 +4,7 @@ import shutil
 import json
 import math
 import uuid
+import logging
 from datetime import datetime, date
 from typing import List, Optional
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Header, Depends
@@ -11,9 +12,12 @@ from fastapi.responses import StreamingResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from backend.db import get_db_connection, init_db, get_db_path, get_db_dir
+from backend.db import get_db_connection, init_db, get_db_path, get_documents_dir, get_backups_dir
 import backend.calculations as calc
 from backend.decision_engine import generate_recommendations, generate_credit_card_annual_reviews
+from backend.logging_config import setup_logging
+
+logger = logging.getLogger(__name__)
 
 # Shared-secret auth for the Docker/web deployment path only. Empty/unset (the
 # default, and the only mode desktop/Electron ever uses) disables this check
@@ -66,6 +70,16 @@ app.add_middleware(
 # Initialize database on startup
 @app.on_event("startup")
 def startup_event():
+    # Deliberately NOT called at module level: get_logs_dir() (like
+    # get_db_path()) resolves through settings.json, and backend.tests'
+    # test_db_path fixture monkeypatches that resolution — but only takes
+    # effect once a test's fixture has actually run, not at import time.
+    # Calling this here (same reasoning as init_db() below, which has always
+    # lived here rather than at module level) guarantees it only ever fires
+    # once the app is actually starting, by which point any test monkeypatch
+    # is already active — never against a real user's data directory just
+    # because some test imported this module before patching the path.
+    setup_logging()
     init_db()
 
 def get_table_columns(cursor, table_name: str) -> list:
@@ -1753,10 +1767,9 @@ def delete_premium_payment(payment_id: int):
 # --- Documents Router (generic file attachments on any entity) ---
 DOCUMENT_REF_TYPE_MAP = {"accounts": "Account", "assets": "Asset", "liabilities": "Liability", "goals": "Goal"}
 
-def get_documents_dir():
-    documents_dir = os.path.join(get_db_dir(), "documents")
-    os.makedirs(documents_dir, exist_ok=True)
-    return documents_dir
+# get_documents_dir() now lives in backend/db.py alongside every other
+# app-data path helper (get_db_dir/get_backups_dir/get_logs_dir) — imported
+# at the top of this file.
 
 @app.get("/api/entities/{entity_type}/{entity_id}/documents")
 def list_documents(entity_type: str, entity_id: int):
@@ -2919,11 +2932,15 @@ async def import_mmex_csv(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail="Parsing error: " + str(e))
 
 # --- Database Backup & Restore ---
+# All four routes below resolve their directory via db.get_backups_dir() —
+# previously only auto_run_backup actually honored the custom_backup_dir
+# setting; create/restore/list all hardcoded get_db_dir()/backups
+# regardless, so a configured custom dir's auto-backups could never be seen
+# or restored from the UI. See the comment on get_backups_dir() in db.py.
 @app.post("/api/backup/create")
 def create_backup():
     try:
-        backup_dir = os.path.join(get_db_dir(), "backups")
-        os.makedirs(backup_dir, exist_ok=True)
+        backup_dir = get_backups_dir()
         backup_file = os.path.join(backup_dir, f"backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.db")
         shutil.copy2(get_db_path(), backup_file)
         return {"status": "success", "backup_file": backup_file}
@@ -2933,7 +2950,7 @@ def create_backup():
 @app.post("/api/backup/restore")
 def restore_backup(backup_name: str = Form(...)):
     try:
-        backup_file = os.path.join(get_db_dir(), "backups", backup_name)
+        backup_file = os.path.join(get_backups_dir(), backup_name)
         if not os.path.exists(backup_file):
             raise HTTPException(status_code=404, detail="Backup file not found")
         shutil.copy2(backup_file, get_db_path())
@@ -2943,37 +2960,41 @@ def restore_backup(backup_name: str = Form(...)):
 
 @app.get("/api/backup/list")
 def list_backups():
-    backup_dir = os.path.join(get_db_dir(), "backups")
-    if not os.path.exists(backup_dir):
-        return []
-    files = [f for f in os.listdir(backup_dir) if f.endswith(".db")]
-    files.sort(reverse=True)
-    return files
+    try:
+        # get_backups_dir() isn't a pure path join when custom_backup_dir is
+        # set — it calls os.makedirs(custom_dir), which raises if that path
+        # is currently unreachable (disconnected external/network drive,
+        # revoked permissions). The other three backup routes already guard
+        # this call; this one needs the same guard, not just the
+        # os.path.exists() check below (which only ever protected against
+        # the default <db_dir>/backups not existing yet).
+        backup_dir = get_backups_dir()
+        if not os.path.exists(backup_dir):
+            return []
+        files = [f for f in os.listdir(backup_dir) if f.endswith(".db")]
+        files.sort(reverse=True)
+        return files
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.api_route("/api/backup/auto-run", methods=["GET", "POST"])
 def auto_run_backup(trigger: str = "open"):
     from backend.db import load_settings, save_settings
     settings = load_settings()
-    
+
     # Read settings config with defaults matching MMEx style
     backup_on_open = settings.get("backup_on_open", True)
     backup_on_close = settings.get("backup_on_close", True)
     backup_count_limit = settings.get("backup_count_limit", 10)
-    custom_backup_dir = settings.get("custom_backup_dir", "")
-    
+
     if trigger == "open" and not backup_on_open:
         return {"status": "skipped", "reason": "backup_on_open disabled"}
     if trigger == "close" and not backup_on_close:
         return {"status": "skipped", "reason": "backup_on_close disabled"}
-        
+
     try:
-        if custom_backup_dir and os.path.exists(custom_backup_dir):
-            backup_dir = custom_backup_dir
-        else:
-            backup_dir = os.path.join(get_db_dir(), "backups")
-            
-        os.makedirs(backup_dir, exist_ok=True)
-        
+        backup_dir = get_backups_dir()
+
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         filename = f"auto_{trigger}_{timestamp}.db"
         backup_file = os.path.join(backup_dir, filename)
@@ -2996,7 +3017,7 @@ def auto_run_backup(trigger: str = "open"):
                 os.remove(oldest_file)
                 deleted_count += 1
             except Exception as e:
-                print("Failed to delete old backup:", e)
+                logger.error(f"Failed to delete old backup: {e}")
                 
         return {
             "status": "success", 
@@ -3433,7 +3454,7 @@ def get_financial_calendar():
                             "details": f"Policy: {ins['policy_number']}"
                         })
             except Exception as e:
-                print("Error computing insurance calendar date:", e)
+                logger.warning(f"Error computing insurance calendar date: {e}")
 
         # D. Credit Cards
         for cc in credit_cards:
@@ -3444,7 +3465,7 @@ def get_financial_calendar():
                 if due_date >= today:
                     cc_due_dates.append(due_date)
             except Exception as e:
-                print("Error calculating CC date:", e)
+                logger.warning(f"Error calculating CC date: {e}")
             
             cc_due_dates.sort()
             stmt_bal = cc["statement_balance"]

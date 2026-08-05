@@ -22,6 +22,13 @@ Two distinct configuration surfaces exist, and they're easy to conflate:
    `custom_backup_dir`. Read/written by `backend/db.py`'s
    `load_settings()`/`save_settings()`, exposed via
    `/api/settings/database` and `/api/settings/backup`.
+   `custom_backup_dir`, when set, is resolved uniformly by
+   `backend/db.py`'s `get_backups_dir()` — every backup route
+   (create/restore/list/auto-run) goes through it, so they can't disagree
+   on which directory is authoritative (see `05-Database-Architecture.md`'s
+   "App-data folder layout" for the sibling `documents/`/`backups/`/`logs/`
+   folders this and `get_documents_dir()`/`get_logs_dir()` create next to
+   the active database file).
 
 Don't confuse the two: a financial threshold belongs in
 `financial_rules` (DB-backed, versioned with the user's data, portable

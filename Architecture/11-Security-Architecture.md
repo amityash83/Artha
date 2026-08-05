@@ -55,7 +55,22 @@ work via plain `shutil.copy2()` file copies of the SQLite database — no
 encryption, no compression, no integrity checksum. A backup file is
 exactly as protected (or unprotected) as the live database. Old
 auto-backups are pruned by count (`backup_count_limit`, default 10), not
-by age.
+by age. All four routes resolve their directory through the same
+`backend/db.py` helper, `get_backups_dir()` (honors `custom_backup_dir`
+if set, else `<db_dir>/backups`) — previously only the auto-run route
+honored `custom_backup_dir`, so backups written there via manual
+create/restore/list disagreed with auto-run about where they lived.
+
+## Logs
+
+`backend/logging_config.py` writes a rotating, plaintext log
+(`<db_dir>/logs/artha.log`, 5MB × 5 backups) covering startup, migrations,
+and error paths — no redaction of financial figures or filesystem paths
+is performed, so treat log files with the same sensitivity as the
+database and its backups. Electron additionally captures raw backend
+stdout/stderr to `<db_dir>/logs/electron_backend.log` (truncated on every
+launch) as a backstop for anything before Python logging initializes, or
+an outright process crash.
 
 ## Secrets
 

@@ -1,7 +1,10 @@
 import sqlite3
 import os
 import json
+import logging
 from datetime import datetime
+
+logger = logging.getLogger(__name__)
 
 # AppData path for storing database settings
 SETTINGS_DIR = os.path.join(os.path.expanduser("~"), ".financeos")
@@ -22,7 +25,7 @@ def save_settings(settings):
         with open(SETTINGS_PATH, 'w') as f:
             json.dump(settings, f, indent=2)
     except Exception as e:
-        print("Failed to save settings:", e)
+        logger.error(f"Failed to save settings: {e}")
 
 def get_default_db_dir():
     env_dir = os.environ.get("FINANCE_DB_DIR")
@@ -45,6 +48,34 @@ def get_db_path():
 
 def get_db_dir():
     return os.path.dirname(get_db_path())
+
+def get_documents_dir():
+    # Sibling of the active database file — moved here from main.py so every
+    # app-data path helper (db/documents/backups/logs) lives in one place.
+    documents_dir = os.path.join(get_db_dir(), "documents")
+    os.makedirs(documents_dir, exist_ok=True)
+    return documents_dir
+
+def get_backups_dir():
+    # custom_backup_dir (an existing, user-settable settings.json key) used
+    # to only be honored by the auto-backup route (/api/backup/auto-run) —
+    # manual create/list/restore all hardcoded get_db_dir()/backups
+    # regardless, so a configured custom dir's auto-backups could never be
+    # seen or restored from the UI. Every backup route now goes through this
+    # single function so they can't disagree with each other again.
+    settings = load_settings()
+    custom_dir = settings.get("custom_backup_dir")
+    if custom_dir:
+        os.makedirs(custom_dir, exist_ok=True)
+        return custom_dir
+    backups_dir = os.path.join(get_db_dir(), "backups")
+    os.makedirs(backups_dir, exist_ok=True)
+    return backups_dir
+
+def get_logs_dir():
+    logs_dir = os.path.join(get_db_dir(), "logs")
+    os.makedirs(logs_dir, exist_ok=True)
+    return logs_dir
 
 def get_db_connection():
     db_path = get_db_path()
@@ -97,7 +128,7 @@ def init_db():
         if 'category' not in existing_cols:
             cursor.execute("ALTER TABLE financial_rules ADD COLUMN category TEXT NOT NULL DEFAULT 'General'")
     except Exception as e:
-        print("financial_rules migration warning:", e)
+        logger.warning(f"financial_rules migration warning: {e}")
 
     try:
         cursor.execute("PRAGMA table_info('categories')")
@@ -105,7 +136,7 @@ def init_db():
         if 'monthly_budget' not in existing_cols:
             cursor.execute("ALTER TABLE categories ADD COLUMN monthly_budget REAL DEFAULT 0.0")
     except Exception as e:
-        print("categories migration warning:", e)
+        logger.warning(f"categories migration warning: {e}")
 
     # 2. CORE ENTITY TABLES
 
@@ -126,7 +157,7 @@ def init_db():
         if 'type' not in existing_cols:
             cursor.execute("ALTER TABLE institutions ADD COLUMN type TEXT NOT NULL DEFAULT 'Bank'")
     except Exception as e:
-        print("institutions migration warning:", e)
+        logger.warning(f"institutions migration warning: {e}")
 
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS relationships (
@@ -161,9 +192,9 @@ def init_db():
         account_cols = [col['name'] for col in cursor.fetchall()]
         if account_cols and 'category_id' not in account_cols:
             cursor.execute("ALTER TABLE accounts ADD COLUMN category_id INTEGER REFERENCES categories(id)")
-            print("[Migration] Added category_id column to accounts.")
+            logger.info("[Migration] Added category_id column to accounts.")
     except Exception as e:
-        print("[Migration Warning] accounts category_id column migration error:", e)
+        logger.warning(f"[Migration Warning] accounts category_id column migration error: {e}")
 
     # Assets
     cursor.execute("""
@@ -612,12 +643,12 @@ def init_db():
         tx_cols_precheck = [col['name'] for col in cursor.fetchall()]
         if tx_cols_precheck and 'category_id' not in tx_cols_precheck:
             cursor.execute("ALTER TABLE transactions ADD COLUMN category_id INTEGER REFERENCES categories(id)")
-            print("[Migration] Added category_id column to transactions.")
+            logger.info("[Migration] Added category_id column to transactions.")
         if tx_cols_precheck and 'is_balance_exempt' not in tx_cols_precheck:
             cursor.execute("ALTER TABLE transactions ADD COLUMN is_balance_exempt INTEGER NOT NULL DEFAULT 0")
-            print("[Migration] Added is_balance_exempt column to transactions.")
+            logger.info("[Migration] Added is_balance_exempt column to transactions.")
     except Exception as e:
-        print("[Migration Warning] transactions category_id/is_balance_exempt column migration error:", e)
+        logger.warning(f"[Migration Warning] transactions category_id/is_balance_exempt column migration error: {e}")
 
     # goals.category_id: replaces decision_engine.py's old substring-matching
     # ("emergency" in goal.name.lower(), etc.) with a real, structural way to
@@ -631,9 +662,9 @@ def init_db():
         goals_cols_precheck = [col['name'] for col in cursor.fetchall()]
         if goals_cols_precheck and 'category_id' not in goals_cols_precheck:
             cursor.execute("ALTER TABLE goals ADD COLUMN category_id INTEGER REFERENCES categories(id)")
-            print("[Migration] Added category_id column to goals.")
+            logger.info("[Migration] Added category_id column to goals.")
     except Exception as e:
-        print("[Migration Warning] goals category_id column migration error:", e)
+        logger.warning(f"[Migration Warning] goals category_id column migration error: {e}")
 
     # Rewards Tables
     cursor.execute("""
@@ -692,7 +723,7 @@ def init_db():
         cursor.execute("PRAGMA table_info('accounts')")
         acc_cols = [row['name'] for row in cursor.fetchall()]
         if 'current_balance' in acc_cols or 'owner_id' not in acc_cols:
-            print("[Migration] Migrating accounts table...")
+            logger.info("[Migration] Migrating accounts table...")
             cursor.execute("INSERT OR IGNORE INTO people (id, name, role) VALUES (1, 'Amit', 'Primary Owner')")
             cursor.execute("""
             CREATE TABLE IF NOT EXISTS accounts_temp (
@@ -714,9 +745,9 @@ def init_db():
                 """, (acc['id'], acc['name'], acc['institution_id'], 1, acc['status'] or 'Active', acc['currency'] or 'INR'))
             cursor.execute("DROP TABLE accounts")
             cursor.execute("ALTER TABLE accounts_temp RENAME TO accounts")
-            print("[Migration] accounts table restructured successfully.")
+            logger.info("[Migration] accounts table restructured successfully.")
     except Exception as e:
-        print("[Migration Error] accounts restructuring failed:", e)
+        logger.error(f"[Migration Error] accounts restructuring failed: {e}")
 
     # Add owner_id to assets/liabilities (Financial Profile domain) — same NOT NULL +
     # temp-table-rebuild idiom as the accounts migration above, since SQLite can't
@@ -726,7 +757,7 @@ def init_db():
         cursor.execute("PRAGMA table_info('assets')")
         asset_cols = [row['name'] for row in cursor.fetchall()]
         if 'owner_id' not in asset_cols:
-            print("[Migration] Adding owner_id to assets table...")
+            logger.info("[Migration] Adding owner_id to assets table...")
             cursor.execute("INSERT OR IGNORE INTO people (id, name, role) VALUES (1, 'Amit', 'Primary Owner')")
             cursor.execute("""
             CREATE TABLE IF NOT EXISTS assets_temp (
@@ -766,15 +797,15 @@ def init_db():
                 ))
             cursor.execute("DROP TABLE assets")
             cursor.execute("ALTER TABLE assets_temp RENAME TO assets")
-            print("[Migration] assets table restructured successfully.")
+            logger.info("[Migration] assets table restructured successfully.")
     except Exception as e:
-        print("[Migration Error] assets owner_id migration failed:", e)
+        logger.error(f"[Migration Error] assets owner_id migration failed: {e}")
 
     try:
         cursor.execute("PRAGMA table_info('liabilities')")
         liability_owner_cols = [row['name'] for row in cursor.fetchall()]
         if 'owner_id' not in liability_owner_cols:
-            print("[Migration] Adding owner_id to liabilities table...")
+            logger.info("[Migration] Adding owner_id to liabilities table...")
             cursor.execute("INSERT OR IGNORE INTO people (id, name, role) VALUES (1, 'Amit', 'Primary Owner')")
             # liability_kind (added by a later migration block, "E.") may already exist on
             # this table if init_db() has run before on this database — preserve it if so,
@@ -814,9 +845,9 @@ def init_db():
                 ))
             cursor.execute("DROP TABLE liabilities")
             cursor.execute("ALTER TABLE liabilities_temp RENAME TO liabilities")
-            print("[Migration] liabilities table restructured successfully.")
+            logger.info("[Migration] liabilities table restructured successfully.")
     except Exception as e:
-        print("[Migration Error] liabilities owner_id migration failed:", e)
+        logger.error(f"[Migration Error] liabilities owner_id migration failed: {e}")
 
     # Add risk_tolerance to people (simple additive column, nullable-with-default, no rebuild needed)
     try:
@@ -824,15 +855,15 @@ def init_db():
         people_cols = [row['name'] for row in cursor.fetchall()]
         if 'risk_tolerance' not in people_cols:
             cursor.execute("ALTER TABLE people ADD COLUMN risk_tolerance TEXT NOT NULL DEFAULT 'Moderate'")
-            print("[Migration] Added risk_tolerance column to people.")
+            logger.info("[Migration] Added risk_tolerance column to people.")
     except Exception as e:
-        print("[Migration Warning] people.risk_tolerance column migration error:", e)
+        logger.warning(f"[Migration Warning] people.risk_tolerance column migration error: {e}")
 
     try:
         cursor.execute("PRAGMA table_info('transactions')")
         tx_cols = [row['name'] for row in cursor.fetchall()]
         if 'account_id' in tx_cols or 'source_ref_type' not in tx_cols:
-            print("[Migration] Migrating transactions table...")
+            logger.info("[Migration] Migrating transactions table...")
             cursor.execute("""
             CREATE TABLE IF NOT EXISTS transactions_temp (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -901,9 +932,9 @@ def init_db():
                 """, (t['id'], source_type, source_id, dest_type, dest_id, new_type, amount, tdate, notes))
             cursor.execute("DROP TABLE transactions")
             cursor.execute("ALTER TABLE transactions_temp RENAME TO transactions")
-            print("[Migration] transactions table restructured successfully.")
+            logger.info("[Migration] transactions table restructured successfully.")
     except Exception as e:
-        print("[Migration Error] transactions restructuring failed:", e)
+        logger.error(f"[Migration Error] transactions restructuring failed: {e}")
 
     # Expand transactions.type CHECK to accept 'EMI' and 'Prepayment'. The ledger UI,
     # create_entity's type mapping, and adjust_double_entry_balances all support these,
@@ -914,7 +945,7 @@ def init_db():
         cursor.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='transactions'")
         tx_sql_row = cursor.fetchone()
         if tx_sql_row and "'Prepayment'" not in tx_sql_row['sql']:
-            print("[Migration] Expanding transactions.type CHECK to include EMI/Prepayment...")
+            logger.info("[Migration] Expanding transactions.type CHECK to include EMI/Prepayment...")
             cursor.execute("""
             CREATE TABLE transactions_checkfix (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -935,9 +966,9 @@ def init_db():
             """)
             cursor.execute("DROP TABLE transactions")
             cursor.execute("ALTER TABLE transactions_checkfix RENAME TO transactions")
-            print("[Migration] transactions.type CHECK expanded successfully.")
+            logger.info("[Migration] transactions.type CHECK expanded successfully.")
     except Exception as e:
-        print("[Migration Warning] transactions CHECK expansion failed:", e)
+        logger.warning(f"[Migration Warning] transactions CHECK expansion failed: {e}")
 
     # Expand transactions CHECKs again to accept a 'Spend' type (a credit card charge
     # that INCREASES liabilities.outstanding — the only transaction type that does;
@@ -956,7 +987,7 @@ def init_db():
         cursor.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='transactions'")
         tx_sql_row = cursor.fetchone()
         if tx_sql_row and "'Spend'" not in tx_sql_row['sql']:
-            print("[Migration] Expanding transactions CHECKs for Spend/Liability, backfilling EMI/Prepayment dest_ref_type...")
+            logger.info("[Migration] Expanding transactions CHECKs for Spend/Liability, backfilling EMI/Prepayment dest_ref_type...")
             cursor.execute("""
             CREATE TABLE transactions_checkfix2 (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -983,9 +1014,9 @@ def init_db():
             """)
             cursor.execute("DROP TABLE transactions")
             cursor.execute("ALTER TABLE transactions_checkfix2 RENAME TO transactions")
-            print("[Migration] transactions Spend/Liability CHECK expansion complete.")
+            logger.info("[Migration] transactions Spend/Liability CHECK expansion complete.")
     except Exception as e:
-        print("[Migration Warning] transactions Spend/Liability CHECK expansion failed:", e)
+        logger.warning(f"[Migration Warning] transactions Spend/Liability CHECK expansion failed: {e}")
 
     cursor.execute("PRAGMA foreign_keys = ON")
 
@@ -1111,7 +1142,7 @@ def init_db():
                 (cat_row['id'], f'%{name_substring}%')
             )
     except Exception as e:
-        print("[Migration Warning] goals category_id backfill error:", e)
+        logger.warning(f"[Migration Warning] goals category_id backfill error: {e}")
 
     # Rewrite fields_definition for existing installs still holding the pre-satellite-table inline
     # field defs, now that Insurance/Credit Card/Mutual Fund type-specific fields live in
@@ -1135,7 +1166,7 @@ def init_db():
                 (json.dumps([{"name": "ticker", "type": "text", "label": "Scheme Code"}]), row['id'])
             )
     except Exception as e:
-        print("[Migration Warning] categories.fields_definition rewrite error:", e)
+        logger.warning(f"[Migration Warning] categories.fields_definition rewrite error: {e}")
 
     default_rules = [
         ("min_emergency_fund", "Minimum Emergency Fund", "Never reduce Emergency Fund below this value", 1500000.0, "Emergency Fund", 1),
@@ -1214,7 +1245,7 @@ def init_db():
     try:
         cursor.execute("DELETE FROM financial_rules WHERE rule_key = 'no_villa_equity'")
     except Exception as e:
-        print("[Migration Warning] no_villa_equity rule removal error:", e)
+        logger.warning(f"[Migration Warning] no_villa_equity rule removal error: {e}")
 
     # Card Library starter catalogue. Indicative terms only, not fetched from any live
     # source — verify current offers with the issuer before applying. Seeded ONLY when
@@ -1405,7 +1436,7 @@ def init_db():
                 v["eligibility_notes"], v["category_rules_json"], v["milestone_rules_json"], v["redemption_partners_json"],
                 v["pros_json"], v["cons_json"], source_note
             ))
-        print(f"[Seed] Card Library starter catalogue seeded ({len(default_card_variants)} variants).")
+        logger.info(f"[Seed] Card Library starter catalogue seeded ({len(default_card_variants)} variants).")
 
     # Knowledge Base starter content. Plain-language explainers, not tax/legal advice —
     # numeric thresholds live in financial_rules/calculations.py; these articles explain
@@ -1596,10 +1627,10 @@ def init_db():
                     INSERT OR IGNORE INTO accounts (id, name, institution_id, owner_id, status, currency)
                     SELECT id, name, institution_id, owner_id, status, currency FROM accounts_old
                     """)
-                    print("[Migration] Restored stranded accounts from accounts_old.")
+                    logger.info("[Migration] Restored stranded accounts from accounts_old.")
                     cursor.execute("DROP TABLE accounts_old")
     except Exception as e:
-        print("[Migration Warning] accounts_old self-heal error:", e)
+        logger.warning(f"[Migration Warning] accounts_old self-heal error: {e}")
 
     try:
         # A. Migrate Accounts (only the truly ancient free-text-`institution` shape —
@@ -1652,10 +1683,10 @@ def init_db():
                         None, 
                         None
                     ))
-                print("[Migration] Accounts migrated successfully.")
+                logger.info("[Migration] Accounts migrated successfully.")
                 cursor.execute("DROP TABLE accounts_old")
     except Exception as e:
-        print("[Migration Warning] Accounts migration error:", e)
+        logger.warning(f"[Migration Warning] Accounts migration error: {e}")
 
     # B. Migrate Investments, Properties, and Insurance to Assets
     try:
@@ -1688,9 +1719,9 @@ def init_db():
                     json.dumps({"goal_mapping": old_inv['goal_mapping']})
                 ))
             cursor.execute("ALTER TABLE investments RENAME TO investments_old")
-            print("[Migration] Investments migrated to Assets.")
+            logger.info("[Migration] Investments migrated to Assets.")
     except Exception as e:
-        print("[Migration Warning] Investments migration error:", e)
+        logger.warning(f"[Migration Warning] Investments migration error: {e}")
 
     try:
         cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='properties'")
@@ -1717,9 +1748,9 @@ def init_db():
                     })
                 ))
             cursor.execute("ALTER TABLE properties RENAME TO properties_old")
-            print("[Migration] Properties migrated to Assets.")
+            logger.info("[Migration] Properties migrated to Assets.")
     except Exception as e:
-        print("[Migration Warning] Properties migration error:", e)
+        logger.warning(f"[Migration Warning] Properties migration error: {e}")
 
     try:
         cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='insurance'")
@@ -1759,9 +1790,9 @@ def init_db():
                     })
                 ))
             cursor.execute("ALTER TABLE insurance RENAME TO insurance_old")
-            print("[Migration] Insurance policies migrated to Assets.")
+            logger.info("[Migration] Insurance policies migrated to Assets.")
     except Exception as e:
-        print("[Migration Warning] Insurance migration error:", e)
+        logger.warning(f"[Migration Warning] Insurance migration error: {e}")
 
     # C. Migrate Loans and Credit Cards to Liabilities
     try:
@@ -1807,9 +1838,9 @@ def init_db():
                     })
                 ))
             cursor.execute("ALTER TABLE loans RENAME TO loans_old")
-            print("[Migration] Loans migrated to Liabilities.")
+            logger.info("[Migration] Loans migrated to Liabilities.")
     except Exception as e:
-        print("[Migration Warning] Loans migration error:", e)
+        logger.warning(f"[Migration Warning] Loans migration error: {e}")
 
     try:
         cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='credit_cards'")
@@ -1850,9 +1881,9 @@ def init_db():
                     })
                 ))
             cursor.execute("ALTER TABLE credit_cards RENAME TO credit_cards_old")
-            print("[Migration] Credit cards migrated to Liabilities.")
+            logger.info("[Migration] Credit cards migrated to Liabilities.")
     except Exception as e:
-        print("[Migration Warning] Credit cards migration error:", e)
+        logger.warning(f"[Migration Warning] Credit cards migration error: {e}")
 
     # D. Migrate Goals to include target_date
     try:
@@ -1892,9 +1923,9 @@ def init_db():
                         'Medium'
                     ))
                 cursor.execute("DROP TABLE goals_old")
-                print("[Migration] Goals migrated to new schema successfully.")
+                logger.info("[Migration] Goals migrated to new schema successfully.")
     except Exception as e:
-        print("[Migration Warning] Goals migration error:", e)
+        logger.warning(f"[Migration Warning] Goals migration error: {e}")
 
     # E. Add liability_kind discriminator column (loan vs revolving_credit)
     try:
@@ -1902,9 +1933,9 @@ def init_db():
         liability_cols = [col['name'] for col in cursor.fetchall()]
         if 'liability_kind' not in liability_cols:
             cursor.execute("ALTER TABLE liabilities ADD COLUMN liability_kind TEXT DEFAULT 'loan'")
-            print("[Migration] Added liability_kind column to liabilities.")
+            logger.info("[Migration] Added liability_kind column to liabilities.")
     except Exception as e:
-        print("[Migration Warning] liability_kind column migration error:", e)
+        logger.warning(f"[Migration Warning] liability_kind column migration error: {e}")
 
     # F. Backfill credit_card_details from existing Credit Card liabilities' metadata_json
     try:
@@ -1936,9 +1967,9 @@ def init_db():
                 WHERE id = ?
             """, (row['id'],))
         if cc_rows:
-            print(f"[Migration] Backfilled credit_card_details for {len(cc_rows)} credit card(s).")
+            logger.info(f"[Migration] Backfilled credit_card_details for {len(cc_rows)} credit card(s).")
     except Exception as e:
-        print("[Migration Warning] credit_card_details backfill error:", e)
+        logger.warning(f"[Migration Warning] credit_card_details backfill error: {e}")
 
     # J. Add credit_card_details columns for the reward-optimization engine (previously
     # only in liabilities.metadata_json via CreditCards.tsx — see Credit-Cards.md), then
@@ -1968,9 +1999,9 @@ def init_db():
         for col_name, col_type in new_ccd_columns:
             if col_name not in ccd_cols:
                 cursor.execute(f"ALTER TABLE credit_card_details ADD COLUMN {col_name} {col_type}")
-        print("[Migration] Ensured credit_card_details reward-engine columns exist.")
+        logger.info("[Migration] Ensured credit_card_details reward-engine columns exist.")
     except Exception as e:
-        print("[Migration Warning] credit_card_details reward-engine column migration error:", e)
+        logger.warning(f"[Migration Warning] credit_card_details reward-engine column migration error: {e}")
 
     try:
         cursor.execute("""
@@ -2016,9 +2047,9 @@ def init_db():
                 row['id'],
             ))
         if cc_reward_rows:
-            print(f"[Migration] Backfilled credit_card_details reward-engine fields for {len(cc_reward_rows)} credit card(s).")
+            logger.info(f"[Migration] Backfilled credit_card_details reward-engine fields for {len(cc_reward_rows)} credit card(s).")
     except Exception as e:
-        print("[Migration Warning] credit_card_details reward-engine backfill error:", e)
+        logger.warning(f"[Migration Warning] credit_card_details reward-engine backfill error: {e}")
 
     # G. Backfill insurance_details from existing Insurance assets' metadata_json
     try:
@@ -2058,9 +2089,9 @@ def init_db():
                 meta.get('surrender_value', 0.0)
             ))
         if ins_rows:
-            print(f"[Migration] Backfilled insurance_details for {len(ins_rows)} insurance polic(y/ies).")
+            logger.info(f"[Migration] Backfilled insurance_details for {len(ins_rows)} insurance polic(y/ies).")
     except Exception as e:
-        print("[Migration Warning] insurance_details backfill error:", e)
+        logger.warning(f"[Migration Warning] insurance_details backfill error: {e}")
 
     # H. Backfill holding_lots from existing Stock/Mutual Fund assets (one synthetic opening lot each)
     try:
@@ -2086,15 +2117,15 @@ def init_db():
                 'Auto-migrated opening lot'
             ))
         if holding_rows:
-            print(f"[Migration] Backfilled holding_lots for {len(holding_rows)} stock/mutual fund asset(s).")
+            logger.info(f"[Migration] Backfilled holding_lots for {len(holding_rows)} stock/mutual fund asset(s).")
     except Exception as e:
-        print("[Migration Warning] holding_lots backfill error:", e)
+        logger.warning(f"[Migration Warning] holding_lots backfill error: {e}")
 
     # I. Sync goal_mapping from assets metadata to goal_holdings
     try:
         cursor.execute("SELECT * FROM goal_holdings LIMIT 1")
         if not cursor.fetchone():
-            print("[Migration] Syncing legacy assets goal_mapping to goal_holdings...")
+            logger.info("[Migration] Syncing legacy assets goal_mapping to goal_holdings...")
             cursor.execute("SELECT id, metadata_json FROM assets")
             assets_rows = cursor.fetchall()
             for asset in assets_rows:
@@ -2113,10 +2144,10 @@ def init_db():
                                 VALUES (?, ?, 1.0)
                                 """, (goal_id, asset['id']))
                     except Exception as e:
-                        print("Error parsing asset metadata during goal sync:", e)
-            print("[Migration] Legacy assets goal_mapping synced successfully.")
+                        logger.error(f"Error parsing asset metadata during goal sync: {e}")
+            logger.info("[Migration] Legacy assets goal_mapping synced successfully.")
     except Exception as e:
-        print("[Migration Warning] goal_holdings sync failed:", e)
+        logger.warning(f"[Migration Warning] goal_holdings sync failed: {e}")
 
     # K. Backfill property_rental_ledger from existing Property assets' metadata_json
     # (one synthetic current-month entry each). insurance_claims/insurance_premium_payments
@@ -2144,9 +2175,9 @@ def init_db():
                 'Auto-migrated from legacy rental_income/maintenance_expenses'
             ))
         if prop_rows:
-            print(f"[Migration] Backfilled property_rental_ledger for {len(prop_rows)} propert(y/ies).")
+            logger.info(f"[Migration] Backfilled property_rental_ledger for {len(prop_rows)} propert(y/ies).")
     except Exception as e:
-        print("[Migration Warning] property_rental_ledger backfill error:", e)
+        logger.warning(f"[Migration Warning] property_rental_ledger backfill error: {e}")
 
     # L. Convert existing manually-typed current_statement_spend values into a dated
     # 'Spend' ledger transaction, one per card, so the newly-derived cycle-spend
@@ -2196,9 +2227,9 @@ def init_db():
                 (row['liability_id'],)
             )
         if converted:
-            print(f"[Migration] Converted manual current_statement_spend into dated Spend transactions for {converted} card(s).")
+            logger.info(f"[Migration] Converted manual current_statement_spend into dated Spend transactions for {converted} card(s).")
     except Exception as e:
-        print("[Migration Warning] current_statement_spend baseline conversion error:", e)
+        logger.warning(f"[Migration Warning] current_statement_spend baseline conversion error: {e}")
 
     conn.commit()
     conn.close()
@@ -2221,4 +2252,4 @@ def switch_database(new_path: str):
 
 if __name__ == "__main__":
     init_db()
-    print("Database initialized successfully at:", get_db_path())
+    logger.info(f"Database initialized successfully at: {get_db_path()}")
