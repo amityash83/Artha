@@ -1,0 +1,168 @@
+[
+  {
+    "name": "excluded_category_earns_zero",
+    "category_rules": [
+      {"category": "Fuel", "multiplier": 2, "isExcluded": true}
+    ],
+    "milestone_rules": [],
+    "current_spend": 0.0,
+    "hypothetical_amount": 5000,
+    "base_points": 1,
+    "base_spend": 150,
+    "category": "Fuel",
+    "category_spend_map": null
+  },
+  {
+    "name": "milestone_step_up_overrides_base_rate",
+    "category_rules": [
+      {"category": "Travel", "multiplier": 1, "isExcluded": false}
+    ],
+    "milestone_rules": [
+      {"spendThreshold": 100000, "bonusPointsRate": 10, "pointsPerSpend": 100}
+    ],
+    "current_spend": 95000.0,
+    "hypothetical_amount": 10000,
+    "base_points": 1,
+    "base_spend": 150,
+    "category": "Travel",
+    "category_spend_map": null
+  },
+  {
+    "name": "tighter_of_monthly_and_daily_cap_wins",
+    "category_rules": [
+      {
+        "category": "Travel", "multiplier": 5, "isExcluded": false,
+        "monthlyCapPoints": 15000,
+        "caps": [{"capPoints": 2000, "period": "daily", "groupLabel": "Accelerated Pool"}]
+      }
+    ],
+    "milestone_rules": [],
+    "current_spend": 0.0,
+    "hypothetical_amount": 100000,
+    "base_points": 5,
+    "base_spend": 150,
+    "category": "Travel",
+    "category_spend_map": null
+  },
+  {
+    "name": "caps_array_without_legacy_field",
+    "category_rules": [
+      {"category": "Dining", "multiplier": 3, "isExcluded": false,
+       "caps": [{"capPoints": 500, "period": "monthly"}]}
+    ],
+    "milestone_rules": [],
+    "current_spend": 0.0,
+    "hypothetical_amount": 50000,
+    "base_points": 1,
+    "base_spend": 150,
+    "category": "Dining",
+    "category_spend_map": null
+  },
+  {
+    "name": "uncapped_category_unaffected",
+    "category_rules": [
+      {"category": "Grocery", "multiplier": 2, "isExcluded": false}
+    ],
+    "milestone_rules": [],
+    "current_spend": 0.0,
+    "hypothetical_amount": 10000,
+    "base_points": 1,
+    "base_spend": 150,
+    "category": "Grocery",
+    "category_spend_map": null
+  },
+  {
+    "name": "group_label_informational_without_spend_map",
+    "category_rules": [
+      {"category": "Travel", "multiplier": 5, "isExcluded": false,
+       "caps": [{"capPoints": 15000, "period": "monthly", "groupLabel": "Pool"}]},
+      {"category": "Dining", "multiplier": 5, "isExcluded": false,
+       "caps": [{"capPoints": 15000, "period": "monthly", "groupLabel": "Pool"}]}
+    ],
+    "milestone_rules": [],
+    "current_spend": 0.0,
+    "hypothetical_amount": 1000000,
+    "base_points": 1,
+    "base_spend": 150,
+    "category": "Travel",
+    "category_spend_map": null
+  },
+  {
+    "name": "group_label_pools_across_categories",
+    "category_rules": [
+      {"category": "Travel", "multiplier": 5, "isExcluded": false,
+       "caps": [{"capPoints": 15000, "period": "monthly", "groupLabel": "Pool"}]},
+      {"category": "Dining", "multiplier": 5, "isExcluded": false,
+       "caps": [{"capPoints": 15000, "period": "monthly", "groupLabel": "Pool"}]}
+    ],
+    "milestone_rules": [],
+    "current_spend": 300000.0,
+    "hypothetical_amount": 1000000,
+    "base_points": 1,
+    "base_spend": 150,
+    "category": "Dining",
+    "category_spend_map": {"Travel": 300000.0}
+  },
+  {
+    "name": "group_label_pool_fully_consumed_yields_zero",
+    "category_rules": [
+      {"category": "Travel", "multiplier": 5, "isExcluded": false,
+       "caps": [{"capPoints": 15000, "period": "monthly", "groupLabel": "Pool"}]},
+      {"category": "Dining", "multiplier": 5, "isExcluded": false,
+       "caps": [{"capPoints": 15000, "period": "monthly", "groupLabel": "Pool"}]}
+    ],
+    "milestone_rules": [],
+    "current_spend": 450000.0,
+    "hypothetical_amount": 1000000,
+    "base_points": 1,
+    "base_spend": 150,
+    "category": "Dining",
+    "category_spend_map": {"Travel": 450000.0}
+  },
+  {
+    "name": "group_label_pool_respects_siblings_own_individual_cap",
+    "category_rules": [
+      {"category": "Travel", "multiplier": 5, "isExcluded": false, "monthlyCapPoints": 3000,
+       "caps": [{"capPoints": 15000, "period": "monthly", "groupLabel": "Pool"}]},
+      {"category": "Dining", "multiplier": 5, "isExcluded": false,
+       "caps": [{"capPoints": 15000, "period": "monthly", "groupLabel": "Pool"}]}
+    ],
+    "milestone_rules": [],
+    "current_spend": 450000.0,
+    "hypothetical_amount": 1000000,
+    "base_points": 1,
+    "base_spend": 150,
+    "category": "Dining",
+    "category_spend_map": {"Travel": 450000.0}
+  },
+  {
+    "name": "group_label_pool_includes_own_prior_spend",
+    "category_rules": [
+      {"category": "Dining", "multiplier": 5, "isExcluded": false,
+       "caps": [{"capPoints": 15000, "period": "monthly", "groupLabel": "Pool"}]}
+    ],
+    "milestone_rules": [],
+    "current_spend": 300000.0,
+    "hypothetical_amount": 1000000,
+    "base_points": 1,
+    "base_spend": 150,
+    "category": "Dining",
+    "category_spend_map": {"Dining": 300000.0}
+  },
+  {
+    "name": "excluded_sibling_never_contributes_to_pool",
+    "category_rules": [
+      {"category": "Travel", "multiplier": 5, "isExcluded": true,
+       "caps": [{"capPoints": 15000, "period": "monthly", "groupLabel": "Pool"}]},
+      {"category": "Dining", "multiplier": 5, "isExcluded": false,
+       "caps": [{"capPoints": 15000, "period": "monthly", "groupLabel": "Pool"}]}
+    ],
+    "milestone_rules": [],
+    "current_spend": 450000.0,
+    "hypothetical_amount": 1000000,
+    "base_points": 1,
+    "base_spend": 150,
+    "category": "Dining",
+    "category_spend_map": {"Travel": 450000.0}
+  }
+]

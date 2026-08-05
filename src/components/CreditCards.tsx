@@ -4,6 +4,7 @@ import {
   X, Sparkles
 } from 'lucide-react';
 import { InitData, CategoryMultiplierRule, MilestoneThresholdRule, RedemptionPartnerRatio, CapRule, SpendBreakdown } from '../types';
+import { resolveRewardRate } from '../lib/rewardRate';
 import { API_BASE_URL } from '../config';
 import { useModalA11y } from '../hooks/useModalA11y';
 import { CardLibraryTab } from './creditcards/CardLibraryTab';
@@ -552,9 +553,26 @@ export const CreditCards: React.FC<CreditCardsProps> = ({ data, onRefresh, showT
         partnerRatios = meta.redemption_partners_json ? JSON.parse(meta.redemption_partners_json) : [];
       } catch { partnerRatios = []; }
 
-      // 1. Check for Category Exclusions
-      const matchingCatRule = catRules.find(r => r.category.toLowerCase() === calcCategory.toLowerCase());
-      if (matchingCatRule && matchingCatRule.isExcluded) {
+      // 1-5. Exclusion check, multiplier, milestone step-up, raw points, and
+      // cap clamping (including groupLabel pool enforcement) all live in
+      // resolveRewardRate() — the shared TS port of backend/calculations.py's
+      // resolve_reward_rate(), kept in sync via backend/tests/test_reward_
+      // rate_parity.py. Don't reintroduce this logic inline here; extend the
+      // shared function (in both languages) instead.
+      // Prefer the real ledger-derived cycle total once any Spend transaction
+      // has ever been logged for this card; current_statement_spend is
+      // otherwise the last-known manual figure (0 for a never-used card).
+      const currentStmtSpend = Number(meta.has_spend_transactions ? meta.real_cycle_spend_total : (meta.current_statement_spend || 0));
+      const categorySpendMap: Record<string, number> = {};
+      (spendBreakdownsByCard[c.id]?.by_category || []).forEach(row => {
+        categorySpendMap[row.category_name] = row.amount;
+      });
+
+      const resolved = resolveRewardRate(
+        catRules, msRules, currentStmtSpend, calcAmount, basePts, baseSpendAmt, calcCategory, categorySpendMap
+      );
+
+      if (resolved.excluded) {
         return {
           cardId: c.id,
           cardName: c.name,
@@ -566,103 +584,9 @@ export const CreditCards: React.FC<CreditCardsProps> = ({ data, onRefresh, showT
         };
       }
 
-      // 2. Resolve Multiplier Rate vs Base Rate
-      let multiplier = 1.0;
-      if (matchingCatRule) {
-        multiplier = Number(matchingCatRule.multiplier);
-      }
-
-      // 3. Check for Step-up Threshold Milestone Multipliers
-      // Uses Statement Spend + simulated spend to see if milestone rate triggers.
-      // Prefer the real ledger-derived cycle total once any Spend transaction has
-      // ever been logged for this card; current_statement_spend is otherwise the
-      // last-known manual figure (0 for a card that's never used either path).
-      const currentStmtSpend = Number(meta.has_spend_transactions ? meta.real_cycle_spend_total : (meta.current_statement_spend || 0));
-      const projectedSpendTotal = currentStmtSpend + calcAmount;
-
-      let resolvedPointsRate = basePts;
-      let resolvedSpendBlock = baseSpendAmt;
-      let isMilestoneTriggered = false;
-
-      // Find highest triggered milestone threshold
-      const triggeredMs = msRules
-        .filter(rule => projectedSpendTotal >= rule.spendThreshold)
-        .sort((a, b) => b.spendThreshold - a.spendThreshold)[0];
-
-      if (triggeredMs) {
-        resolvedPointsRate = triggeredMs.bonusPointsRate;
-        resolvedSpendBlock = triggeredMs.pointsPerSpend;
-        isMilestoneTriggered = true;
-      }
-
-      // 4. Calculate Raw Reward Points
-      // points = (Amount / SpendBlock) * Rate * Multiplier
-      let rawPoints = (calcAmount / resolvedSpendBlock) * resolvedPointsRate * multiplier;
-
-      // 5. Apply the tightest of all configured caps (legacy monthlyCapPoints plus any
-      // additional simultaneous ceilings in caps[], e.g. a daily cap alongside the
-      // monthly one). Mirrors resolve_reward_rate's clamp in calculations.py.
-      let isCapped = false;
-      if (matchingCatRule) {
-        const candidateCaps: number[] = [];
-        if (matchingCatRule.monthlyCapPoints !== undefined) candidateCaps.push(Number(matchingCatRule.monthlyCapPoints));
-        const pooledCaps: CapRule[] = [];
-        (matchingCatRule.caps || []).forEach(capRule => {
-          if (capRule.capPoints === undefined) return;
-          // A pooled cap still applies as its own ordinary ceiling on this
-          // category — pooling below only ADDS an extra, usually-tighter
-          // candidate; it never replaces this one.
-          candidateCaps.push(Number(capRule.capPoints));
-          if (capRule.groupLabel) pooledCaps.push(capRule);
-        });
-
-        // Enforce each pooled cap's combined ceiling across every sibling
-        // category sharing the same groupLabel, using real per-category spend
-        // this cycle (mirrors resolve_reward_rate's category_spend_map logic
-        // in backend/calculations.py). Sibling "already earned" points are
-        // estimated at THIS card's currently-resolved rate, since milestone
-        // step-up is a card-wide threshold, not per-category — there's no
-        // separate historical rate to reconstruct.
-        if (pooledCaps.length > 0) {
-          const categorySpendMap: Record<string, number> = {};
-          (spendBreakdownsByCard[c.id]?.by_category || []).forEach(row => {
-            categorySpendMap[row.category_name] = row.amount;
-          });
-          pooledCaps.forEach(poolCap => {
-            const groupLabel = poolCap.groupLabel;
-            const poolCeiling = Number(poolCap.capPoints);
-            let consumed = 0;
-            catRules.forEach(sibling => {
-              if (sibling.isExcluded) return;
-              const sharesGroup = (sibling.caps || []).some(
-                sc => sc.groupLabel === groupLabel && sc.capPoints !== undefined
-              );
-              if (!sharesGroup) return;
-              const siblingSpend = categorySpendMap[sibling.category] || 0;
-              if (siblingSpend <= 0) return;
-              let siblingPoints = (siblingSpend / resolvedSpendBlock) * resolvedPointsRate * Number(sibling.multiplier);
-              const siblingIndividualCaps: number[] = [];
-              (sibling.caps || []).forEach(sc => {
-                if (sc.capPoints !== undefined && sc.groupLabel !== groupLabel) siblingIndividualCaps.push(Number(sc.capPoints));
-              });
-              if (sibling.monthlyCapPoints !== undefined) siblingIndividualCaps.push(Number(sibling.monthlyCapPoints));
-              if (siblingIndividualCaps.length > 0) siblingPoints = Math.min(siblingPoints, Math.min(...siblingIndividualCaps));
-              consumed += siblingPoints;
-            });
-            candidateCaps.push(Math.max(0, poolCeiling - consumed));
-          });
-        }
-
-        if (candidateCaps.length > 0) {
-          const effectiveCap = Math.min(...candidateCaps);
-          if (rawPoints > effectiveCap) {
-            rawPoints = effectiveCap;
-            isCapped = true;
-          }
-        }
-      }
-
-      rawPoints = Math.round(rawPoints);
+      let rawPoints = resolved.points;
+      const isMilestoneTriggered = resolved.milestoneTriggered;
+      const isCapped = resolved.capped;
 
       // 6. Calculate True Yield in INR based on Redemption Strategy
       let resolvedValue = rawPoints * ptVal;
