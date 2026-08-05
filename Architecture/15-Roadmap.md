@@ -169,12 +169,47 @@ committed timeline. Distinct from the shipped phases above.
 - **Decision Engine layering** (Policy Engine → Decision Engine →
   Recommendation Engine, instead of today's one `generate_recommendations()`
   monolith). Surfaced in `docs/18-Architecture-Review-and-Refactoring.md`
-  §1/§2/§6. The scoped, low-risk slice of this — goal-matching-by-substring
-  in `14-Decision-Engine.md`'s Known Gaps — is **done**: goals now carry a
-  real `category_id` against seeded Emergency Fund/Insurance Reserve/Villa
-  Fund categories, with a backfill for pre-existing goals and full test
-  coverage (`backend/tests/test_decision_engine.py`). The larger
-  three-layer split itself is still open.
+  §1/§2/§6. **Fully done.** The scoped goal-matching-by-substring slice
+  shipped first (goals now carry a real `category_id` against seeded
+  Emergency Fund/Insurance Reserve/Villa Fund categories, with a backfill
+  for pre-existing goals). The larger three-layer split then followed as a
+  pure internal refactor with zero external behavior change: one
+  `resolve_policy_value()` helper (Policy) replacing 7 copy-pasted rule-
+  resolution ternaries, a `_decide_X(...)`/`_recommend_X(...)` function
+  pair per check (Decision/Recommendation) — all still in
+  `backend/decision_engine.py`, no new modules, matching `calculations.py`'s
+  existing plain-function convention. Verified via 24 new tests (14
+  black-box regression tests covering 3 checks — Debt-Free Liquidity, Goal
+  Funding Constraint violations, Insurance Renewal — that had zero prior
+  coverage, plus 10 isolated `_decide_X` unit tests in the new
+  `backend/tests/test_decision_engine_units.py`) and a domain-reviewer pass
+  confirming literal-string/value/ordering parity with the pre-refactor
+  code. `generate_credit_card_annual_reviews` (a separate, unrelated
+  generator in the same file) was explicitly out of scope and confirmed
+  byte-identical.
+
+  Three related findings surfaced during exploration for this refactor,
+  deliberately NOT fixed here (would have expanded scope well beyond
+  "layer the existing logic," and none were part of what this item asked
+  for):
+  - `Dashboard.tsx` has its own independent, duplicate Emergency Fund/
+    Liquidity Health check (ratio-based: `current_balance / min_emergency_fund`
+    banded at &lt;0.7 / &lt;1.0) — a second implementation of the same concept
+    with different thresholds and no "danger vs warning" split, never
+    reconciled with `decision_engine.py`'s gap-based check.
+  - `main.py`'s `simulate_cash_flow` (the Cash Flow Planning simulator)
+    hardcodes a third, independent copy of debt/savings thresholds
+    (`&gt;40`/`&lt;20`) that don't even match the configurable
+    `debt_burden_critical_threshold`(50)/`target_savings_rate`(35) values
+    `CashFlowPlanning.tsx`'s ratio meters and `decision_engine.py` both
+    already read from `financial_rules`.
+  - `Dashboard.tsx` substring-matches a loan's name out of a recommendation's
+    free-text `message` field to resolve which liability to navigate to for
+    a prepay action, and `AIExplainButton`'s `recommendation_index` is a
+    positional fallback into a *freshly recomputed* `generate_recommendations()`
+    call from a separate request — both pre-existing fragilities, unrelated
+    to this refactor, that a future pass touching the recommendation
+    contract itself should address together.
 - **Formula library / eliminate the Python↔TypeScript reward-math
   duplication**: `resolve_reward_rate` in `backend/calculations.py` and
   its hand-ported twin in `CreditCards.tsx`'s `calculatorRecommendations`

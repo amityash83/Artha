@@ -37,6 +37,22 @@ The remaining work is mainly architectural refinement.
 
 # 1. Introduce a Decision Engine
 
+> **Done, in a scoped form.** `backend/decision_engine.py`'s
+> `generate_recommendations()` is now split into Policy (one
+> `resolve_policy_value()` helper resolving `financial_rules` thresholds),
+> Decision (`_decide_X()` per check, returning structured verdicts with no
+> strings), and Recommendation (`_recommend_X()` per check, pure string
+> formatting) layers — all within the same file, not separate
+> modules/services, and without a Monthly Snapshot layer (see §3's note:
+> that would be a real reversal of the live-derived-balance design, not a
+> formalization of it). Zero external behavior change — same recommendation
+> dicts, same wording, same order — verified by 24 new tests plus a
+> domain-review pass. See `Architecture/15-Roadmap.md`'s Backlog for the
+> full writeup and the three related findings deliberately left out of
+> scope (a duplicate check in `Dashboard.tsx`, a third inconsistent
+> hardcoded-threshold copy in `simulate_cash_flow`, and two pre-existing
+> consumer-side fragilities in how recommendations are addressed).
+
 Current flow
 
 Financial Policies ↓ Recommendation Engine

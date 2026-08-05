@@ -6,7 +6,14 @@ known gap in Architecture/14-Decision-Engine.md. They now match by
 goals.category_id (joined to categories.name) instead, seeded/backfilled in
 backend/db.py. These tests confirm the new matching actually works and the
 old name-based matching genuinely no longer applies.
+
+Also covers Checks 4 (Debt-Free Liquidity), 5b (Goal Funding Constraint
+violations), and 6 (Insurance Renewal) - previously untested black-box
+regression coverage added as a safety net before the Policy/Decision/
+Recommendation layering refactor (see Architecture/15-Roadmap.md's Backlog).
 """
+from datetime import date, timedelta
+
 import backend.db as db
 import backend.decision_engine as decision_engine
 
@@ -163,3 +170,180 @@ def test_prepayment_suggestion_default_matches_prior_hardcoded_fifty_percent(tes
     assert len(loan_recs) == 1
     # free_liquid = 18,500,000; prepay_val = min(18,500,000 * 0.5, 10,000,000) = 9,250,000
     assert loan_recs[0]["suggested_amount"] == 9250000.0
+
+
+def _seed_liquid_account(cursor, balance):
+    cursor.execute("INSERT INTO institutions (name) VALUES ('Test Bank')")
+    inst_id = cursor.lastrowid
+    cursor.execute("INSERT INTO accounts (name, institution_id, owner_id) VALUES ('Savings', ?, 1)", (inst_id,))
+    account_id = cursor.lastrowid
+    cursor.execute("""
+        INSERT INTO transactions (source_ref_type, source_ref_id, dest_ref_type, dest_ref_id, type, amount, transaction_date, notes)
+        VALUES ('None', NULL, 'Account', ?, 'Credit', ?, '2026-01-01', 'seed balance')
+    """, (account_id, balance))
+
+
+def test_debt_free_liquidity_below_target_when_no_loans(test_db_path):
+    db.init_db()
+    conn = db.get_db_connection()
+    cur = conn.cursor()
+    _seed_liquid_account(cur, 500000.0)  # well below the default 3,000,000 target
+    conn.commit()
+
+    recs = decision_engine.generate_recommendations(conn)
+    conn.close()
+
+    liquidity_recs = [r for r in recs if r["category"] == "Liquidity"]
+    assert len(liquidity_recs) == 1
+    assert liquidity_recs[0]["title"] == "Build Post-Debt Liquidity"
+    assert liquidity_recs[0]["status"] == "warning"
+    assert liquidity_recs[0]["suggested_amount"] == 2500000.0
+
+
+def test_debt_free_liquidity_achieved_when_no_loans(test_db_path):
+    db.init_db()
+    conn = db.get_db_connection()
+    cur = conn.cursor()
+    _seed_liquid_account(cur, 5000000.0)  # above the default 3,000,000 target
+    conn.commit()
+
+    recs = decision_engine.generate_recommendations(conn)
+    conn.close()
+
+    liquidity_recs = [r for r in recs if r["category"] == "Liquidity"]
+    assert len(liquidity_recs) == 1
+    assert liquidity_recs[0]["title"] == "Optimal Liquidity Achieved"
+    assert liquidity_recs[0]["status"] == "success"
+    assert liquidity_recs[0]["suggested_amount"] == 0.0
+
+
+def test_debt_free_liquidity_absent_when_loan_outstanding(test_db_path):
+    # The whole check is gated on total_loans_outstanding == 0 - proves that
+    # gate actually suppresses the check rather than just changing its verdict.
+    db.init_db()
+    conn = db.get_db_connection()
+    cur = conn.cursor()
+    _seed_liquid_account(cur, 5000000.0)
+    loan_cat_id = _category_id(cur, "Personal Loan")
+    cur.execute(
+        "INSERT INTO liabilities (name, category_id, outstanding, interest_rate, emi, owner_id) VALUES ('Test Loan', ?, 1.0, 1.0, 1000, 1)",
+        (loan_cat_id,),
+    )
+    conn.commit()
+
+    recs = decision_engine.generate_recommendations(conn)
+    conn.close()
+
+    assert [r for r in recs if r["category"] == "Liquidity"] == []
+
+
+def test_goal_funding_violation_flagged(test_db_path):
+    db.init_db()
+    conn = db.get_db_connection()
+    cur = conn.cursor()
+    excluded_cat_id = _category_id(cur, "Stock")
+    cur.execute("INSERT INTO goals (name, target_amount) VALUES ('Villa Corpus', 5000000)")
+    goal_id = cur.lastrowid
+    cur.execute(
+        "INSERT INTO assets (name, category_id, owner_id, current_value) VALUES ('Some Stock', ?, 1, 100000)",
+        (excluded_cat_id,),
+    )
+    asset_id = cur.lastrowid
+    cur.execute("INSERT INTO goal_holdings (goal_id, asset_id) VALUES (?, ?)", (goal_id, asset_id))
+    cur.execute("INSERT INTO goal_funding_constraints (goal_id, excluded_category_id) VALUES (?, ?)", (goal_id, excluded_cat_id))
+    conn.commit()
+
+    recs = decision_engine.generate_recommendations(conn)
+    conn.close()
+
+    violation_recs = [r for r in recs if r["category"] == "Goal Funding"]
+    assert len(violation_recs) == 1
+    assert violation_recs[0]["title"] == "Funding Rule Violated: Villa Corpus"
+    assert violation_recs[0]["status"] == "warning"
+    assert violation_recs[0]["rule_key"] is None
+
+
+def test_goal_funding_no_violation_when_constraint_not_breached(test_db_path):
+    # Same shape, but the goal's holding is in a DIFFERENT category than the
+    # one it excludes - the constraint exists but isn't actually violated.
+    db.init_db()
+    conn = db.get_db_connection()
+    cur = conn.cursor()
+    excluded_cat_id = _category_id(cur, "Stock")
+    allowed_cat_id = _category_id(cur, "Gold")
+    cur.execute("INSERT INTO goals (name, target_amount) VALUES ('Villa Corpus 2', 5000000)")
+    goal_id = cur.lastrowid
+    cur.execute(
+        "INSERT INTO assets (name, category_id, owner_id, current_value) VALUES ('Some Gold', ?, 1, 100000)",
+        (allowed_cat_id,),
+    )
+    asset_id = cur.lastrowid
+    cur.execute("INSERT INTO goal_holdings (goal_id, asset_id) VALUES (?, ?)", (goal_id, asset_id))
+    cur.execute("INSERT INTO goal_funding_constraints (goal_id, excluded_category_id) VALUES (?, ?)", (goal_id, excluded_cat_id))
+    conn.commit()
+
+    recs = decision_engine.generate_recommendations(conn)
+    conn.close()
+
+    assert [r for r in recs if r["category"] == "Goal Funding"] == []
+
+
+def _seed_insurance_policy(cursor, renewal_date_str, premium=12000.0):
+    cursor.execute("INSERT INTO institutions (name) VALUES ('Test Insurer')")
+    inst_id = cursor.lastrowid
+    ins_cat_id = _category_id(cursor, "Insurance")
+    cursor.execute(
+        "INSERT INTO assets (name, category_id, institution_id, owner_id, current_value) VALUES ('Test Policy', ?, ?, 1, 0)",
+        (ins_cat_id, inst_id),
+    )
+    asset_id = cursor.lastrowid
+    cursor.execute(
+        "INSERT INTO insurance_details (asset_id, renewal_date, premium) VALUES (?, ?, ?)",
+        (asset_id, renewal_date_str, premium),
+    )
+
+
+def test_insurance_renewal_within_window_flagged(test_db_path):
+    db.init_db()
+    conn = db.get_db_connection()
+    cur = conn.cursor()
+    renewal_date = (date.today() + timedelta(days=10)).strftime("%Y-%m-%d")
+    _seed_insurance_policy(cur, renewal_date, premium=12000.0)
+    conn.commit()
+
+    recs = decision_engine.generate_recommendations(conn)
+    conn.close()
+
+    renewal_recs = [r for r in recs if r["category"] == "Insurance Renewal"]
+    assert len(renewal_recs) == 1
+    assert renewal_recs[0]["title"] == "Premium Due: Test Insurer"
+    assert renewal_recs[0]["status"] == "danger"
+    assert renewal_recs[0]["suggested_amount"] == 12000.0
+
+
+def test_insurance_renewal_outside_window_not_flagged(test_db_path):
+    db.init_db()
+    conn = db.get_db_connection()
+    cur = conn.cursor()
+    renewal_date = (date.today() + timedelta(days=90)).strftime("%Y-%m-%d")  # past the default 30-day window
+    _seed_insurance_policy(cur, renewal_date)
+    conn.commit()
+
+    recs = decision_engine.generate_recommendations(conn)
+    conn.close()
+
+    assert [r for r in recs if r["category"] == "Insurance Renewal"] == []
+
+
+def test_insurance_renewal_past_date_not_flagged(test_db_path):
+    db.init_db()
+    conn = db.get_db_connection()
+    cur = conn.cursor()
+    renewal_date = (date.today() - timedelta(days=5)).strftime("%Y-%m-%d")  # already lapsed
+    _seed_insurance_policy(cur, renewal_date)
+    conn.commit()
+
+    recs = decision_engine.generate_recommendations(conn)
+    conn.close()
+
+    assert [r for r in recs if r["category"] == "Insurance Renewal"] == []
