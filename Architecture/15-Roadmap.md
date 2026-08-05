@@ -196,13 +196,16 @@ committed timeline. Distinct from the shipped phases above.
   way: `CashFlowPlanning.tsx`'s Debt Burden ratio colored its text label
   red at `>40%` but its bar at `>50%` — the same metric disagreeing with
   itself. See `backend/tests/test_decision_engine.py` for coverage.
-- **Ratio health meter redesign**: `hardcoded_vs_dynamic.md` §3 documents
-  what's actually implemented today (2-tier for most metrics, no
-  red/critical tier on Investment Rate/Expense Ratio/Liquidity, no
-  `financial_rules` backing except Savings Rate) versus a more complete
-  3-tier design across all five ratios. Deliberately not bundled into the
-  config-over-code audit above — it's a UI redesign (new tiers, new
-  Settings rows) rather than a like-for-like constant relocation.
+- **Ratio health meter redesign**. **Done** — Investment Rate, Expense
+  Ratio, Debt Burden, and Liquidity Buffer are now full 3-tier
+  (healthy/caution/critical) and `financial_rules`-configurable, matching
+  Savings Rate's existing precedent (8 new rules, all surfaced
+  automatically in Settings > Rules since that UI iterates
+  `financial_rules` generically with no per-key code). Liquidity Buffer
+  also gained a colored progress bar (previously text-only). See
+  `backend/tests/test_db_migrations.py`'s
+  `test_init_db_seeds_ratio_health_meter_rules` and
+  `hardcoded_vs_dynamic.md` §3 for the final thresholds.
 
 ## Explicitly Not Planned
 

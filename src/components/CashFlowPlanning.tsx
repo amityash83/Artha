@@ -53,6 +53,23 @@ export const CashFlowPlanning: React.FC<CashFlowPlanningProps> = ({ data, onRefr
   const savingsRateRule = data.rules?.find((r: any) => r.rule_key === 'target_savings_rate');
   const targetSavingsRate = savingsRateRule && savingsRateRule.is_enabled === 1 ? savingsRateRule.value : 35.0;
 
+  // Ratio health meter thresholds — all configurable via financial_rules
+  // (Settings > Rules), falling back to the same defaults seeded in
+  // backend/db.py if a rule is absent/disabled. See hardcoded_vs_dynamic.md's
+  // "Financial Ratio Health Meters" section.
+  const ruleValue = (key: string, fallback: number) => {
+    const rule = data.rules?.find((r: any) => r.rule_key === key);
+    return rule && rule.is_enabled === 1 ? rule.value : fallback;
+  };
+  const investmentRateHealthy = ruleValue('investment_rate_healthy_threshold', 20.0);
+  const investmentRateCritical = ruleValue('investment_rate_critical_threshold', 10.0);
+  const expenseRatioHealthy = ruleValue('expense_ratio_healthy_threshold', 40.0);
+  const expenseRatioCritical = ruleValue('expense_ratio_critical_threshold', 60.0);
+  const debtBurdenHealthy = ruleValue('debt_burden_healthy_threshold', 35.0);
+  const debtBurdenCritical = ruleValue('debt_burden_critical_threshold', 50.0);
+  const liquidityBufferHealthy = ruleValue('liquidity_buffer_healthy_months', 6.0);
+  const liquidityBufferCritical = ruleValue('liquidity_buffer_critical_months', 3.0);
+
   // Auto fill date
   useEffect(() => {
     const today = new Date();
@@ -378,20 +395,22 @@ export const CashFlowPlanning: React.FC<CashFlowPlanningProps> = ({ data, onRefr
                       </div>
                     </div>
 
-                    {/* Investment Rate */}
+                    {/* Investment Rate. Higher is better: healthy at/above the configured
+                        threshold, critical below the (lower) critical threshold. */}
                     {latestFlow && (() => {
                       const invRate = (latestFlow.investments / currentTotalIncome) * 100;
+                      const invColor = invRate >= investmentRateHealthy ? 'var(--success)' : (invRate >= investmentRateCritical ? 'var(--warning)' : 'var(--danger)');
                       return (
                         <div>
                           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', marginBottom: '6px' }}>
                             <span>Investment Rate (Investments ÷ Total Income)</span>
-                            <strong>{invRate.toFixed(1)}%</strong>
+                            <strong style={{ color: invColor }}>{invRate.toFixed(1)}%</strong>
                           </div>
                           <div style={{ width: '100%', height: '6px', background: 'rgba(255,255,255,0.05)', borderRadius: '50px', overflow: 'hidden' }}>
-                            <div style={{ 
-                              width: `${Math.min(invRate, 100)}%`, 
-                              height: '100%', 
-                              background: 'var(--info)',
+                            <div style={{
+                              width: `${Math.min(invRate, 100)}%`,
+                              height: '100%',
+                              background: invColor,
                               borderRadius: '50px'
                             }}></div>
                           </div>
@@ -399,20 +418,22 @@ export const CashFlowPlanning: React.FC<CashFlowPlanningProps> = ({ data, onRefr
                       );
                     })()}
 
-                    {/* Expense Ratio */}
+                    {/* Expense Ratio. Lower is better: healthy at/below the configured
+                        threshold, critical above the (higher) critical threshold. */}
                     {latestFlow && (() => {
                       const expRate = (latestFlow.household_expenses / currentTotalIncome) * 100;
+                      const expColor = expRate <= expenseRatioHealthy ? 'var(--success)' : (expRate <= expenseRatioCritical ? 'var(--warning)' : 'var(--danger)');
                       return (
                         <div>
                           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', marginBottom: '6px' }}>
                             <span>Expense Ratio (Expenses ÷ Total Income)</span>
-                            <strong>{expRate.toFixed(1)}%</strong>
+                            <strong style={{ color: expColor }}>{expRate.toFixed(1)}%</strong>
                           </div>
                           <div style={{ width: '100%', height: '6px', background: 'rgba(255,255,255,0.05)', borderRadius: '50px', overflow: 'hidden' }}>
-                            <div style={{ 
-                              width: `${Math.min(expRate, 100)}%`, 
-                              height: '100%', 
-                              background: expRate <= 40 ? 'var(--success)' : 'var(--warning)',
+                            <div style={{
+                              width: `${Math.min(expRate, 100)}%`,
+                              height: '100%',
+                              background: expColor,
                               borderRadius: '50px'
                             }}></div>
                           </div>
@@ -420,18 +441,17 @@ export const CashFlowPlanning: React.FC<CashFlowPlanningProps> = ({ data, onRefr
                       );
                     })()}
 
-                    {/* Debt Burden Ratio. Text and bar must share ONE threshold set - these
-                        used to disagree (text switched to danger-red at >40%, while the bar
-                        below it switched at >50%), showing a red number over a still-orange
-                        bar for the same ratio. */}
+                    {/* Debt Burden Ratio. Text and bar share ONE threshold set (these used
+                        to disagree — text switched red at a different point than the bar,
+                        showing a red number over a still-orange bar for the same ratio). */}
                     {latestFlow && (() => {
                       const debtRate = (latestFlow.emi / currentTotalIncome) * 100;
-                      const debtColor = debtRate <= 35 ? 'var(--success)' : (debtRate <= 50 ? 'var(--warning)' : 'var(--danger)');
+                      const debtColor = debtRate <= debtBurdenHealthy ? 'var(--success)' : (debtRate <= debtBurdenCritical ? 'var(--warning)' : 'var(--danger)');
                       return (
                         <div>
                           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', marginBottom: '6px' }}>
                             <span>Debt Burden Ratio (EMI ÷ Total Income)</span>
-                            <strong style={{ color: debtRate > 35 ? debtColor : 'inherit' }}>{debtRate.toFixed(1)}%</strong>
+                            <strong style={{ color: debtRate > debtBurdenHealthy ? debtColor : 'inherit' }}>{debtRate.toFixed(1)}%</strong>
                           </div>
                           <div style={{ width: '100%', height: '6px', background: 'rgba(255,255,255,0.05)', borderRadius: '50px', overflow: 'hidden' }}>
                             <div style={{
@@ -445,22 +465,36 @@ export const CashFlowPlanning: React.FC<CashFlowPlanningProps> = ({ data, onRefr
                       );
                     })()}
 
-                    {/* Liquidity Ratio */}
+                    {/* Liquidity Ratio. Higher is better, like Investment Rate. Previously
+                        text-only with no colored bar and no distinct critical tier — now
+                        matches the other three meters' visual pattern. Bar scale caps at
+                        12 months (a full bar beyond a year's cushion isn't more legible). */}
                     {latestFlow && (() => {
                       const monthlyExp = latestFlow.household_expenses + latestFlow.emi;
                       const liqRatio = monthlyExp > 0 ? (liquidAssets / monthlyExp) : 0;
+                      const liqColor = liqRatio >= liquidityBufferHealthy ? 'var(--success)' : (liqRatio >= liquidityBufferCritical ? 'var(--warning)' : 'var(--danger)');
                       return (
                         <div style={{ borderTop: '1px solid var(--border-glass)', paddingTop: '14px', marginTop: '4px' }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', marginBottom: '6px' }}>
                             <span>Liquidity Ratio (Emergency Buffer)</span>
-                            <strong>{liqRatio.toFixed(1)} Months</strong>
+                            <strong style={{ color: liqColor }}>{liqRatio.toFixed(1)} Months</strong>
+                          </div>
+                          <div style={{ width: '100%', height: '6px', background: 'rgba(255,255,255,0.05)', borderRadius: '50px', overflow: 'hidden' }}>
+                            <div style={{
+                              width: `${Math.min((liqRatio / 12) * 100, 100)}%`,
+                              height: '100%',
+                              background: liqColor,
+                              borderRadius: '50px'
+                            }}></div>
                           </div>
                           <p style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px' }}>
-                            Your liquid assets ({formatCurrency(liquidAssets)}) can cover approximately <strong>{liqRatio.toFixed(1)} months</strong> of recurring monthly expenses. 
-                            {liqRatio >= 6 ? (
+                            Your liquid assets ({formatCurrency(liquidAssets)}) can cover approximately <strong>{liqRatio.toFixed(1)} months</strong> of recurring monthly expenses.
+                            {liqRatio >= liquidityBufferHealthy ? (
                               <span style={{ color: 'var(--success)' }}> (Healthy reserve!)</span>
+                            ) : liqRatio >= liquidityBufferCritical ? (
+                              <span style={{ color: 'var(--warning)' }}> (Target: {liquidityBufferHealthy} months minimum)</span>
                             ) : (
-                              <span style={{ color: 'var(--warning)' }}> (Target: 6 months minimum)</span>
+                              <span style={{ color: 'var(--danger)' }}> (Critical: below {liquidityBufferCritical} months of cover)</span>
                             )}
                           </p>
                         </div>

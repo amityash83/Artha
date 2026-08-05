@@ -199,3 +199,28 @@ def test_init_db_backfills_category_id_for_legacy_name_matched_goals(test_db_pat
     emergency_cat_id = cur.fetchone()["category_id"]
     conn.close()
     assert emergency_cat_id is not None
+
+
+def test_init_db_seeds_ratio_health_meter_rules(initialized_db):
+    # CashFlowPlanning.tsx's ratio meters (Investment Rate, Expense Ratio,
+    # Debt Burden, Liquidity Buffer) all read their healthy/critical
+    # thresholds from financial_rules now, falling back to these same
+    # defaults if a rule is somehow absent - both sides must agree.
+    conn = initialized_db
+    cur = conn.cursor()
+    expected = {
+        "investment_rate_healthy_threshold": 20.0,
+        "investment_rate_critical_threshold": 10.0,
+        "expense_ratio_healthy_threshold": 40.0,
+        "expense_ratio_critical_threshold": 60.0,
+        "debt_burden_healthy_threshold": 35.0,
+        "debt_burden_critical_threshold": 50.0,
+        "liquidity_buffer_healthy_months": 6.0,
+        "liquidity_buffer_critical_months": 3.0,
+    }
+    for rule_key, expected_value in expected.items():
+        cur.execute("SELECT value, is_enabled FROM financial_rules WHERE rule_key = ?", (rule_key,))
+        row = cur.fetchone()
+        assert row is not None, f"{rule_key} was not seeded"
+        assert row["value"] == expected_value
+        assert row["is_enabled"] == 1

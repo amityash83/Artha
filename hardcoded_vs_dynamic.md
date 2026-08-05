@@ -45,27 +45,18 @@ This document classifies system settings, business logic, ports, rules, and calc
 The threshold rules evaluating your financial health dashboard ratios live in
 the React frontend component
 [CashFlowPlanning.tsx](file:///d:/AI/Antigravity/Artha/src/components/CashFlowPlanning.tsx).
-**This table previously described a 3-tier design that didn't match the
-shipped code** (e.g. it claimed Debt Burden's red tier starts at `>50%`, but
-the code's own text label switched to red at a different, undocumented `>40%`
-— a real inconsistency, fixed alongside this audit so text and bar color now
-agree). The table below reflects what's actually implemented today, not the
-originally-envisioned design:
+All five now read their thresholds from `financial_rules` (Settings > Rules),
+with the same values as fallback defaults. Savings Rate remains a single-
+threshold 2-tier meter (compares against your own target, not a generic
+scale) by design; the other four are full 3-tier (healthy/caution/critical):
 
-| Ratio Meter | Classification | Actual thresholds (2-tier unless noted) |
+| Ratio Meter | Classification | Thresholds (`financial_rules` key, default) |
 | :--- | :--- | :--- |
-| **Savings Rate** | **Configurable / Fallback** | `financial_rules.target_savings_rate` (default `35%`); above target = healthy, below = warning. No red/critical tier. |
-| **Investment Rate** | **Hardcoded, no threshold** | Displayed as a plain progress bar with no color-coded health tier at all. |
-| **Debt Burden (EMI/Income)** | **Hardcoded (3-tier)** | `<= 35%` healthy, `35–50%` caution, `> 50%` critical — text and bar now share this one threshold set. |
-| **Expense Ratio** | **Hardcoded (2-tier)** | `<= 40%` healthy, `> 40%` caution. No red/critical tier. |
-| **Liquidity Buffer** | **Hardcoded (2-tier)** | `>= 6 months` healthy (text only, no colored bar), `< 6 months` caution. No distinct `< 3 months` critical tier. |
-
-Promoting the remaining hardcoded thresholds to `financial_rules` (matching
-`target_savings_rate`'s existing precedent) and filling in the missing
-red/critical tiers is tracked as a distinct, smaller follow-up in
-`Architecture/15-Roadmap.md`'s Backlog — deliberately not bundled into this
-audit pass, since it's a UI redesign (new tiers, new Settings rows) rather
-than a like-for-like "move this constant into the rules table" change.
+| **Savings Rate** | **Configurable** | `target_savings_rate` (`35%`) — at/above target = healthy, below = warning. Single-threshold by design. |
+| **Investment Rate** | **Configurable (3-tier)** | `investment_rate_healthy_threshold` (`20%`) / `investment_rate_critical_threshold` (`10%`) — higher is better. |
+| **Expense Ratio** | **Configurable (3-tier)** | `expense_ratio_healthy_threshold` (`40%`) / `expense_ratio_critical_threshold` (`60%`) — lower is better. |
+| **Debt Burden (EMI/Income)** | **Configurable (3-tier)** | `debt_burden_healthy_threshold` (`35%`) / `debt_burden_critical_threshold` (`50%`) — lower is better; text and bar share one threshold set (previously disagreed — a real bug fixed alongside the config-over-code audit). |
+| **Liquidity Buffer** | **Configurable (3-tier)** | `liquidity_buffer_healthy_months` (`6`) / `liquidity_buffer_critical_months` (`3`) — higher is better; now has a colored bar matching the other meters (previously text-only). |
 
 ---
 

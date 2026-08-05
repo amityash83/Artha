@@ -1145,7 +1145,25 @@ def init_db():
         ("prepayment_min_liquid_buffer", "Prepayment Min Liquid Buffer", "Minimum liquid buffer above emergency fund required to recommend prepayments", 50000.0, "Loans", 1),
         ("insurance_renewal_alert_days", "Insurance Renewal Alert Days", "Trigger premium warnings this many days before the policy renewal date", 30.0, "Insurance", 1),
         ("target_savings_rate", "Target Savings Rate (%)", "Target savings rate percentage threshold checked on the dashboard indicator", 35.0, "Cash Flow", 1),
-        ("prepayment_allocation_pct", "Prepayment Allocation (%)", "Percentage of free liquidity (above the emergency fund and prepayment buffer) suggested for a single loan prepayment", 50.0, "Loans", 1)
+        ("prepayment_allocation_pct", "Prepayment Allocation (%)", "Percentage of free liquidity (above the emergency fund and prepayment buffer) suggested for a single loan prepayment", 50.0, "Loans", 1),
+        # Cash Flow ratio health meters (CashFlowPlanning.tsx). debt_burden's
+        # pair replaces values already hardcoded there (35/50) with the exact
+        # same text+bar coloring formula — a true no-op on install. The others
+        # were previously either uncolored (Investment Rate) or a single
+        # hardcoded cutoff with no critical tier (Expense Ratio, Liquidity
+        # Buffer) — for those, even the "matching" healthy default is a
+        # visible change on install: their headline number had no color logic
+        # at all before, so it now shows green/yellow/red where it previously
+        # never did, even for a user already at the same cutoff value. See
+        # hardcoded_vs_dynamic.md's "Financial Ratio Health Meters" section.
+        ("investment_rate_healthy_threshold", "Investment Rate Healthy Threshold (%)", "Investment ÷ Income at or above this is shown as healthy", 20.0, "Cash Flow", 1),
+        ("investment_rate_critical_threshold", "Investment Rate Critical Threshold (%)", "Investment ÷ Income below this is shown as critical", 10.0, "Cash Flow", 1),
+        ("expense_ratio_healthy_threshold", "Expense Ratio Healthy Threshold (%)", "Household Expenses ÷ Income at or below this is shown as healthy", 40.0, "Cash Flow", 1),
+        ("expense_ratio_critical_threshold", "Expense Ratio Critical Threshold (%)", "Household Expenses ÷ Income above this is shown as critical", 60.0, "Cash Flow", 1),
+        ("debt_burden_healthy_threshold", "Debt Burden Healthy Threshold (%)", "EMI ÷ Income at or below this is shown as healthy", 35.0, "Loans", 1),
+        ("debt_burden_critical_threshold", "Debt Burden Critical Threshold (%)", "EMI ÷ Income above this is shown as critical", 50.0, "Loans", 1),
+        ("liquidity_buffer_healthy_months", "Liquidity Buffer Healthy Threshold (months)", "Liquid assets covering at least this many months of expenses is shown as healthy", 6.0, "Liquidity", 1),
+        ("liquidity_buffer_critical_months", "Liquidity Buffer Critical Threshold (months)", "Liquid assets covering fewer than this many months of expenses is shown as critical", 3.0, "Liquidity", 1)
     ]
 
     for rule_key, rule_name, desc, val, cat, enabled in default_rules:
