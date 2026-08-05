@@ -192,11 +192,17 @@ committed timeline. Distinct from the shipped phases above.
   deliberately NOT fixed here (would have expanded scope well beyond
   "layer the existing logic," and none were part of what this item asked
   for):
-  - `Dashboard.tsx` has its own independent, duplicate Emergency Fund/
-    Liquidity Health check (ratio-based: `current_balance / min_emergency_fund`
-    banded at &lt;0.7 / &lt;1.0) — a second implementation of the same concept
-    with different thresholds and no "danger vs warning" split, never
-    reconciled with `decision_engine.py`'s gap-based check.
+  - ~~`Dashboard.tsx` has its own independent, duplicate Emergency Fund/
+    Liquidity Health check~~ **Fixed.** The "Emergency Reserve Status" card's
+    health badge now derives directly from `decision_engine.py`'s
+    already-computed Emergency Fund recommendation instead of an independent
+    ratio-based recalculation, so the two can't disagree by construction.
+    Only applies to the household ("All") view — the recommendation has no
+    per-person breakdown, so the card falls back to the original ratio-based
+    approximation when filtered to one person (a review pass caught that the
+    first attempt at this fix ignored the person filter entirely, which
+    would have reintroduced the same "badge disagrees with the number above
+    it" problem via a different axis).
   - `main.py`'s `simulate_cash_flow` (the Cash Flow Planning simulator)
     hardcodes a third, independent copy of debt/savings thresholds
     (`&gt;40`/`&lt;20`) that don't even match the configurable

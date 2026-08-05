@@ -67,20 +67,52 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, onNavigate }) => {
     }).format(value);
   };
 
-  // Liquidity Health indicator
+  // Liquidity Health indicator. Previously an independent ratio-based check
+  // (liquidFunds / min_emergency_fund banded at 0.7/1.0) that could — and did
+  // — disagree with the Emergency Fund recommendation shown lower on this
+  // same page: decision_engine.py's check is gap-based (not ratio-based) and
+  // compares against a linked Emergency Fund goal's own target when one
+  // exists, not always the flat rule value. A user could see this card say
+  // "Warning" while the recommendation list said "Deficit" for the exact same
+  // underlying liquid-funds figure. Deriving the badge from the same
+  // already-computed recommendation (not recalculating it here) makes the
+  // two agree by construction — see Architecture/15-Roadmap.md's Backlog.
   const minEmergencyRule = rules.find(r => r.rule_key === 'min_emergency_fund');
   const targetLiquidity = minEmergencyRule ? minEmergencyRule.value : 1500000;
   const liquidFunds = summary.total_liquid;
   const liquidityRatio = targetLiquidity > 0 ? (liquidFunds / targetLiquidity) : 1;
 
-  let liquidityHealth = 'green';
-  let liquidityHealthLabel = 'Healthy';
-  if (liquidityRatio < 0.7) {
+  // recommendations is always household-wide (decision_engine.py has no
+  // per-person breakdown), but liquidFunds above IS person-filtered when a
+  // specific person is selected — using the household rec's badge against a
+  // per-person number would reintroduce the exact "badge disagrees with the
+  // figure above it" problem this fix exists to eliminate, just via the
+  // person-filter axis instead of the ratio-vs-gap one. Only borrow the
+  // recommendation's verdict for the household ("All") view; fall back to the
+  // prior ratio-based approximation when filtered to one person, since there's
+  // no per-person Emergency Fund verdict to source from.
+  const emergencyFundRec = personFilter === 'all' ? recommendations.find(r => r.category === 'Emergency Fund') : undefined;
+  const STATUS_TO_BADGE: Record<string, string> = { danger: 'red', warning: 'yellow', success: 'green' };
+  // 'info' is not currently emitted by decision_engine.py's Emergency Fund
+  // check (only danger/warning/success) — deliberately omitted from this map
+  // rather than guessed at, so a future 4th tier that emits 'info' fails
+  // loudly (falls through to the ratio-based default below) instead of
+  // silently rendering green.
+
+  let liquidityHealth: string;
+  let liquidityHealthLabel: string;
+  if (emergencyFundRec && STATUS_TO_BADGE[emergencyFundRec.status]) {
+    liquidityHealth = STATUS_TO_BADGE[emergencyFundRec.status];
+    liquidityHealthLabel = emergencyFundRec.title;
+  } else if (liquidityRatio < 0.7) {
     liquidityHealth = 'red';
     liquidityHealthLabel = 'Critical Deficit';
   } else if (liquidityRatio < 1.0) {
     liquidityHealth = 'yellow';
     liquidityHealthLabel = 'Warning - Near Limit';
+  } else {
+    liquidityHealth = 'green';
+    liquidityHealthLabel = 'Healthy';
   }
 
   const totalAssets = summary.total_assets;
