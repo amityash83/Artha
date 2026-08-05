@@ -127,11 +127,11 @@ split"). See `16-Session-Log.md` for narrative detail.
   focus/motion hardening pass.
 - Cross-platform desktop packaging (Linux, macOS native binary) — see
   `Artha.md`'s long-term vision; today only Windows portable exe +
-  Docker/web exist, with a set of Mac-only dev convenience scripts
-  (`start.sh`/`stop.sh`) that bypass `npm start`'s Windows-only backend
-  spawn path for local development only, not packaging. **Done** —
-  macOS (dmg/zip, unsigned) and Linux (AppImage) added via
-  electron-builder, plus a 3-OS CI matrix
+  Docker/web exist, with a macOS/Linux dev convenience script
+  (`artha.sh`, mirroring Windows' `artha.ps1` dispatcher shape) that bypasses
+  `npm start`'s Windows-only backend spawn path for local development only,
+  not packaging. **Done** — macOS (dmg/zip, unsigned) and Linux (AppImage)
+  added via electron-builder, plus a 3-OS CI matrix
   (`.github/workflows/build-and-publish.yml`). Mac/Linux CI legs are
   provisional until the first Actions run confirms them green (see
   `CLAUDE.md`).

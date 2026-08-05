@@ -27,7 +27,45 @@ def save_settings(settings):
     except Exception as e:
         logger.error(f"Failed to save settings: {e}")
 
+_dotenv_loaded = False
+
+def _load_dotenv_defaults():
+    # A repo-root .env is one of several places FINANCE_DB_DIR (and the
+    # ARTHA_*_PORT/ARTHA_ALLOWED_ORIGINS vars electron/main.js, vite.config.mts,
+    # artha.ps1, and artha.sh all also read) can be set — see .env.example.
+    # Deliberately setdefault-only: a value already exported in the process
+    # environment (e.g. by Electron, artha.ps1/artha.sh, or Docker Compose)
+    # always wins over the file. Guarded to run at most once per process, and
+    # called lazily from get_default_db_dir() rather than at module import
+    # time, for the same reason init_db()/setup_logging() aren't called at
+    # import time either — this keeps a no-op for every test, since
+    # backend.tests' test_db_path fixture monkeypatches get_db_path directly
+    # and never reaches get_default_db_dir() at all.
+    global _dotenv_loaded
+    if _dotenv_loaded:
+        return
+    _dotenv_loaded = True
+
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    dotenv_path = os.path.join(repo_root, ".env")
+    if not os.path.exists(dotenv_path):
+        return
+    try:
+        with open(dotenv_path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                key = key.strip()
+                value = value.strip().strip('"').strip("'")
+                if key:
+                    os.environ.setdefault(key, value)
+    except Exception as e:
+        logger.warning(f"Failed to read .env at {dotenv_path}: {e}")
+
 def get_default_db_dir():
+    _load_dotenv_defaults()
     env_dir = os.environ.get("FINANCE_DB_DIR")
     if env_dir:
         return env_dir

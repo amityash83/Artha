@@ -81,7 +81,7 @@ pip install pyinstaller
 npm install
 
 npm start                       # Windows: Vite + FastAPI + Electron, all at once
-# macOS: ./start.sh (see start.sh/stop.sh — dev convenience only, not packaging)
+# macOS/Linux: ./artha.sh start (dev convenience only, not packaging)
 ```
 
 Requires [Node.js](https://nodejs.org/) v20+ and [Python](https://www.python.org/) v3.12+.

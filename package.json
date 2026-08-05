@@ -14,7 +14,7 @@
     "package:portable": "npm run build:frontend && npm run build:backend && electron-builder --win portable --publish=never",
     "package:mac": "npm run build:frontend && npm run build:backend:posix && electron-builder --mac -c.directories.output=dist-portable-mac --publish=never",
     "package:linux": "npm run build:frontend && npm run build:backend:posix && electron-builder --linux AppImage -c.directories.output=dist-portable-linux --publish=never",
-    "build:exe": "powershell -ExecutionPolicy Bypass -File ./build_release.ps1"
+    "build:exe": "powershell -ExecutionPolicy Bypass -File ./artha-release.ps1"
   },
   "dependencies": {
     "chart.js": "^4.4.3",

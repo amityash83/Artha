@@ -1,9 +1,40 @@
 const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const path = require('path');
+const fs = require('fs');
 const { spawn } = require('child_process');
 
 let mainWindow = null;
 let pyProc = null;
+
+// A repo-root .env is one of several places these vars (and FINANCE_DB_DIR,
+// below) can be set — see .env.example. Deliberately setdefault-only: a
+// value already present in process.env (set by artha.ps1/artha.sh, a real
+// shell export, or Docker Compose) always wins over the file. Mirrors
+// backend/db.py's _load_dotenv_defaults() — kept as a plain manual parser
+// here too rather than adding a dotenv npm dependency for ~15 lines of logic.
+function loadDotEnvDefaults() {
+  const dotenvPath = path.join(__dirname, '..', '.env');
+  if (!fs.existsSync(dotenvPath)) return;
+  try {
+    const lines = fs.readFileSync(dotenvPath, 'utf-8').split('\n');
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#') || !line.includes('=')) continue;
+      const eqIdx = line.indexOf('=');
+      const key = line.slice(0, eqIdx).trim();
+      let value = line.slice(eqIdx + 1).trim();
+      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+        value = value.slice(1, -1);
+      }
+      if (key && !(key in process.env)) {
+        process.env[key] = value;
+      }
+    }
+  } catch (err) {
+    console.error(`Failed to read .env at ${dotenvPath}:`, err);
+  }
+}
+loadDotEnvDefaults();
 
 // Configurable so multiple environments (or other local projects) can avoid port
 // collisions without editing code — see CLAUDE.md's "Backend port/URL" note.
@@ -30,7 +61,11 @@ function startBackend() {
   // Resolve Database directory for portability
   let dbDir = '';
   if (isDev) {
-    dbDir = path.join(__dirname, '..', 'data');
+    // Previously hardcoded to <repo>/data unconditionally, ignoring any
+    // pre-set FINANCE_DB_DIR (from .env or a real shell export) entirely —
+    // now consulted first, same as backend/db.py's get_default_db_dir()
+    // already does for every other entry point (uvicorn, run.py, PyInstaller).
+    dbDir = process.env.FINANCE_DB_DIR || path.join(__dirname, '..', 'data');
   } else if (isWin) {
     // Windows portable target: electron-builder sets PORTABLE_EXECUTABLE_DIR so the DB
     // can live next to the .exe (e.g., on a USB drive). Fall back to userData if absent.
@@ -44,7 +79,6 @@ function startBackend() {
     dbDir = path.join(app.getPath('userData'), 'data');
   }
 
-  const fs = require('fs');
   let logStream = null;
   try {
     // Lives under <dbDir>/logs alongside backend.logging_config's

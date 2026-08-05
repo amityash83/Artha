@@ -6,7 +6,7 @@ Config model, metadata-driven forms, feature flags, versioning.
 
 ## Config Model
 
-Two distinct configuration surfaces exist, and they're easy to conflate:
+Three distinct configuration surfaces exist, and they're easy to conflate:
 
 1. **`financial_rules` table** — user-editable financial policy
    thresholds (see `06-Business-Rules-Engine.md` for the full list).
@@ -28,13 +28,29 @@ Two distinct configuration surfaces exist, and they're easy to conflate:
    on which directory is authoritative (see `05-Database-Architecture.md`'s
    "App-data folder layout" for the sibling `documents/`/`backups/`/`logs/`
    folders this and `get_documents_dir()`/`get_logs_dir()` create next to
-   the active database file).
+   the active database file). GUI-driven (Settings screen) — this is the
+   surface an end user touches.
+3. **A git-ignored repo-root `.env`** — env/script-level config for dev,
+   scripts, and Docker/CI, not for end users (there's no GUI for it).
+   Documented in the committed `.env.example`. Covers `ARTHA_BACKEND_PORT`/
+   `ARTHA_FRONTEND_PORT`/`ARTHA_ALLOWED_ORIGINS` (already-existing env vars,
+   now also settable via file) and `FINANCE_DB_DIR` (the data/documents/
+   backups/logs directory override — see `05-Database-Architecture.md`'s
+   "App-data folder layout"). Loaded independently, `setdefault`-only (an
+   already-exported env var always wins), by `backend/db.py`'s
+   `_load_dotenv_defaults()`, `electron/main.js`, `artha.ps1`, and
+   `artha.sh` — Docker Compose loads it natively, no code needed there.
+   `FINANCE_DB_DIR` from `.env` is only ever consulted as a *fallback* below
+   `settings.json`'s `active_db_path` — once Switch Database has been used
+   once, surface #2 wins from then on regardless of `.env`.
 
-Don't confuse the two: a financial threshold belongs in
-`financial_rules` (DB-backed, versioned with the user's data, portable
-with the `.db` file); an environment/app-behavior setting belongs in
+Don't confuse the three: a financial threshold belongs in `financial_rules`
+(DB-backed, versioned with the user's data, portable with the `.db` file);
+an environment/app-behavior setting a user changed via the GUI belongs in
 `settings.json` (machine-local, not portable, not part of the user's
-financial data).
+financial data); a dev/ops-level default that should apply *before* the app
+has even resolved a database yet belongs in `.env` (also machine-local, git-
+ignored, but edited by hand rather than through the UI).
 
 ## Metadata-Driven Forms
 

@@ -25,13 +25,12 @@ data/
 
 # Logging
 *.log
-backend_log.txt
 
-# start.sh/stop.sh runtime pid files and logs
+# artha.sh/artha.ps1 runtime pid files and logs
 .run/
 
-# artha.ps1 runtime pid file
-.artha.pid
+# Local environment overrides (see .env.example)
+.env
 
 # Python Cache & Compiled Files
 __pycache__/

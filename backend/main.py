@@ -45,7 +45,7 @@ def _parse_allowed_origins() -> list:
     # only) — never silently falls back to "*". Derived from ARTHA_FRONTEND_PORT
     # (same env var electron/main.js and vite.config.mts already read, default
     # 5173) so this stays correct for any dev setup that overrides the frontend
-    # port — e.g. start.sh's 5183 default — without also having to set
+    # port — e.g. artha.sh's 5183 default — without also having to set
     # ARTHA_ALLOWED_ORIGINS by hand. Docker/web deployments that need a
     # different browser-facing origin (a real hostname, HTTPS, etc.) must still
     # set ARTHA_ALLOWED_ORIGINS explicitly. Packaged Electron loads the

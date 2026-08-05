@@ -2,7 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 // ARTHA_BACKEND_PORT/ARTHA_FRONTEND_PORT let a local dev setup avoid colliding with
-// another project's server on the same default ports (see CLAUDE.md, start.sh).
+// another project's server on the same default ports (see CLAUDE.md, artha.sh).
 const backendPort = process.env.ARTHA_BACKEND_PORT || '8000';
 
 export default defineConfig({

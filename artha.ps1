@@ -2,7 +2,7 @@
 # Usage: .\artha.ps1 [start|stop|restart|status]
 #
 # start   Launches `npm start` (concurrently: uvicorn --reload :8000, vite :5173,
-#         electron) as one background tree, tracked via .artha.pid, and waits until
+#         electron) as one background tree, tracked via .run/artha.pid, and waits until
 #         both servers actually respond before declaring success.
 # stop    Kills ONLY Artha's own processes: the tracked tree plus any stray
 #         uvicorn/vite/electron whose command line points at this repo. Never
@@ -16,9 +16,34 @@ param (
 )
 
 $RootDir = $PSScriptRoot
-$PID_FILE = Join-Path $RootDir ".artha.pid"
-$LOG_FILE = Join-Path $RootDir "artha.log"
-$ERR_FILE = Join-Path $RootDir "artha.err.log"
+
+# A repo-root .env is one of several places these vars (and FINANCE_DB_DIR,
+# read downstream by backend/db.py) can be set - see .env.example. A value
+# already present in the environment always wins over the file.
+function Import-DotEnv {
+    $dotenvPath = Join-Path $RootDir ".env"
+    if (-not (Test-Path $dotenvPath)) { return }
+    foreach ($line in Get-Content $dotenvPath) {
+        $trimmed = $line.Trim()
+        if (-not $trimmed -or $trimmed.StartsWith("#") -or -not $trimmed.Contains("=")) { continue }
+        $key, $value = $trimmed.Split("=", 2)
+        $key = $key.Trim()
+        $value = $value.Trim().Trim('"').Trim("'")
+        if ($key -and -not (Test-Path "Env:$key")) {
+            Set-Item -Path "Env:$key" -Value $value
+        }
+    }
+}
+Import-DotEnv
+
+# Runtime pid/log files live under .run/ (gitignored), matching the
+# equivalent files artha.sh's start/stop already write on macOS/Linux -
+# these used to sit directly in the repo root.
+$RunDir = Join-Path $RootDir ".run"
+New-Item -ItemType Directory -Force -Path $RunDir | Out-Null
+$PID_FILE = Join-Path $RunDir "artha.pid"
+$LOG_FILE = Join-Path $RunDir "artha.log"
+$ERR_FILE = Join-Path $RunDir "artha.err.log"
 $BackendPort = if ($env:ARTHA_BACKEND_PORT) { [int]$env:ARTHA_BACKEND_PORT } else { 8000 }
 $FrontendPort = if ($env:ARTHA_FRONTEND_PORT) { [int]$env:ARTHA_FRONTEND_PORT } else { 5173 }
 
@@ -140,10 +165,10 @@ function Start-Services {
 
     if ($backendUp -and $frontendUp) {
         Write-Host "[x] Artha is up: backend http://127.0.0.1:$BackendPort | frontend http://localhost:$FrontendPort" -ForegroundColor Green
-        Write-Host "    Root pid: $($proc.Id) (tree tracked in .artha.pid) | Logs: artha.log / artha.err.log" -ForegroundColor Gray
+        Write-Host "    Root pid: $($proc.Id) (tracked in .run/artha.pid) | Logs: .run/artha.log / .run/artha.err.log" -ForegroundColor Gray
     } else {
         Write-Host "[-] Startup incomplete after 30s (backend up: $backendUp, frontend up: $frontendUp)." -ForegroundColor Red
-        Write-Host "    Check artha.log and artha.err.log for the failing service." -ForegroundColor Red
+        Write-Host "    Check .run/artha.log and .run/artha.err.log for the failing service." -ForegroundColor Red
     }
 }
 
@@ -155,7 +180,7 @@ function Show-Status {
         $state = if ($alive) { "RUNNING" } else { "DEAD (stale pid file)" }
         Write-Host "[*] Tracked root pid ${rootProcId}: $state" -ForegroundColor $(if ($alive) { 'Green' } else { 'Red' })
     } else {
-        Write-Host "[*] No .artha.pid - not started via this script." -ForegroundColor Yellow
+        Write-Host "[*] No .run/artha.pid - not started via this script." -ForegroundColor Yellow
     }
 
     $backendOk = Test-ArthaBackend

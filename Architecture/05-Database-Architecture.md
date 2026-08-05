@@ -257,5 +257,12 @@ by dedicated helpers, all next to `get_db_dir()`:
 
 "Configurable" for all of the above = the existing Switch Database flow
 (Settings → change database file), which already changes `get_db_dir()` and
-therefore moves the whole bundle — no dedicated app-data-location setting or
-UI exists, or is needed, on top of it.
+therefore moves the whole bundle — no dedicated app-data-location *setting or
+UI* exists, or is needed, on top of it. There is one more lever, for
+dev/ops/Docker contexts that have no Switch Database dialog to use: a
+git-ignored repo-root `.env` (see `.env.example` and
+`10-Configuration-Architecture.md`'s "Config Model") can set `FINANCE_DB_DIR`
+directly. It's a pure fallback, not a second source of truth — it's only
+ever consulted when `settings.json` has no `active_db_path` yet, so once
+Switch Database has been used once, that setting wins from then on
+regardless of what `.env` says.
