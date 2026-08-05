@@ -2,6 +2,16 @@
 
 This document classifies system settings, business logic, ports, rules, and calculations into **Hardcoded**, **Dynamic (Data-Driven)**, and **Configurable** categories.
 
+> **Last cross-checked against the shipped code: see `Architecture/15-Roadmap.md`'s
+> Backlog "Config-over-code audit" entry.** This file predates several schema
+> changes (per `CLAUDE.md`) and had drifted — Section 2's High-Interest Loan/
+> Prepayment Buffer/Insurance Renewal rows were already `financial_rules`-backed
+> but still marked Hardcoded until this pass; the Financial Ratio Health Meters
+> in Section 3 describe thresholds that don't match `CashFlowPlanning.tsx`'s
+> actual implementation (see that section's note). Re-verify against
+> `backend/db.py`'s `default_rules`/`default_tax_rules` lists before trusting
+> a row here, rather than assuming this table is current.
+
 ---
 
 ## 1. Core Infrastructure & Environment
@@ -23,24 +33,39 @@ This document classifies system settings, business logic, ports, rules, and calc
 | **Emergency Fund Target** | **Configurable / Fallback** | Primary value stored in SQLite `financial_rules` (`min_emergency_fund`). If absent or disabled, falls back to hardcoded `₹15,00,000` (15 Lakhs). |
 | **Insurance Reserve Target** | **Configurable / Fallback** | Primary value stored in `financial_rules` (`insurance_reserve_target`). Falls back to hardcoded `₹3,00,000` (3 Lakhs). |
 | **Debt-Free Liquidity Target** | **Configurable / Fallback** | Primary value stored in `financial_rules` (`debt_free_liquidity_target`). Falls back to hardcoded `₹30,00,000` (30 Lakhs). |
-| **High-Interest Loan Definition** | **Hardcoded** | Loans are flagged as high-interest for prepayments if ROI is `>= 7.5%` in [decision_engine.py](file:///d:/AI/Antigravity/Artha/backend/decision_engine.py#L103). |
-| **Prepayment Liquid Buffer** | **Hardcoded** | Recommendations for loan prepayment trigger only if liquid buffer above emergency fund exceeds `₹50,000` in [decision_engine.py](file:///d:/AI/Antigravity/Artha/backend/decision_engine.py#L108). |
-| **Prepayment Amount Suggestion** | **Hardcoded** | The algorithm suggests paying `min(free_liquid * 0.5, loan_outstanding)`. |
-| **Insurance Premium Renewal Warning** | **Hardcoded** | Warns the user of renewals falling within the next `30 days` in [decision_engine.py](file:///d:/AI/Antigravity/Artha/backend/decision_engine.py#L173). |
+| **High-Interest Loan Definition** | **Configurable / Fallback** | Stored in `financial_rules` (`high_interest_roi_threshold`). Falls back to hardcoded `7.5%` in [decision_engine.py](file:///d:/AI/Antigravity/Artha/backend/decision_engine.py). |
+| **Prepayment Liquid Buffer** | **Configurable / Fallback** | Stored in `financial_rules` (`prepayment_min_liquid_buffer`). Falls back to hardcoded `₹50,000`. |
+| **Prepayment Amount Suggestion** | **Configurable / Fallback** | The suggested percentage of free liquidity is stored in `financial_rules` (`prepayment_allocation_pct`, default `50%`): `min(free_liquid * pct/100, loan_outstanding)`. |
+| **Insurance Premium Renewal Warning** | **Configurable / Fallback** | Stored in `financial_rules` (`insurance_renewal_alert_days`). Falls back to hardcoded `30 days`. |
 
 ---
 
 ## 3. Financial Ratio Health Meters
 
-The threshold rules evaluating your financial health dashboard ratios are **Hardcoded** in the React frontend component [CashFlowPlanning.tsx](file:///d:/AI/Antigravity/Artha/src/components/CashFlowPlanning.tsx):
+The threshold rules evaluating your financial health dashboard ratios live in
+the React frontend component
+[CashFlowPlanning.tsx](file:///d:/AI/Antigravity/Artha/src/components/CashFlowPlanning.tsx).
+**This table previously described a 3-tier design that didn't match the
+shipped code** (e.g. it claimed Debt Burden's red tier starts at `>50%`, but
+the code's own text label switched to red at a different, undocumented `>40%`
+— a real inconsistency, fixed alongside this audit so text and bar color now
+agree). The table below reflects what's actually implemented today, not the
+originally-envisioned design:
 
-| Ratio Meter | Healthy (Green) | Caution (Yellow) | Critical (Red) |
-| :--- | :--- | :--- | :--- |
-| **Savings Rate** | `> 30%` | `15% - 30%` | `< 15%` |
-| **Investment Rate** | `> 20%` | `10% - 20%` | `< 10%` |
-| **Debt Burden (EMI/Income)** | `< 30%` | `30% - 50%` | `> 50%` |
-| **Expense Ratio** | `< 50%` | `50% - 70%` | `> 70%` |
-| **Liquidity Buffer** | `>= 6 months` | `3 - 6 months` | `< 3 months` |
+| Ratio Meter | Classification | Actual thresholds (2-tier unless noted) |
+| :--- | :--- | :--- |
+| **Savings Rate** | **Configurable / Fallback** | `financial_rules.target_savings_rate` (default `35%`); above target = healthy, below = warning. No red/critical tier. |
+| **Investment Rate** | **Hardcoded, no threshold** | Displayed as a plain progress bar with no color-coded health tier at all. |
+| **Debt Burden (EMI/Income)** | **Hardcoded (3-tier)** | `<= 35%` healthy, `35–50%` caution, `> 50%` critical — text and bar now share this one threshold set. |
+| **Expense Ratio** | **Hardcoded (2-tier)** | `<= 40%` healthy, `> 40%` caution. No red/critical tier. |
+| **Liquidity Buffer** | **Hardcoded (2-tier)** | `>= 6 months` healthy (text only, no colored bar), `< 6 months` caution. No distinct `< 3 months` critical tier. |
+
+Promoting the remaining hardcoded thresholds to `financial_rules` (matching
+`target_savings_rate`'s existing precedent) and filling in the missing
+red/critical tiers is tracked as a distinct, smaller follow-up in
+`Architecture/15-Roadmap.md`'s Backlog — deliberately not bundled into this
+audit pass, since it's a UI redesign (new tiers, new Settings rows) rather
+than a like-for-like "move this constant into the rules table" change.
 
 ---
 

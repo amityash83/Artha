@@ -1144,7 +1144,8 @@ def init_db():
         ("high_interest_roi_threshold", "High Interest ROI Threshold (%)", "Loan ROI above this value will be flagged for prepayments", 7.5, "Loans", 1),
         ("prepayment_min_liquid_buffer", "Prepayment Min Liquid Buffer", "Minimum liquid buffer above emergency fund required to recommend prepayments", 50000.0, "Loans", 1),
         ("insurance_renewal_alert_days", "Insurance Renewal Alert Days", "Trigger premium warnings this many days before the policy renewal date", 30.0, "Insurance", 1),
-        ("target_savings_rate", "Target Savings Rate (%)", "Target savings rate percentage threshold checked on the dashboard indicator", 35.0, "Cash Flow", 1)
+        ("target_savings_rate", "Target Savings Rate (%)", "Target savings rate percentage threshold checked on the dashboard indicator", 35.0, "Cash Flow", 1),
+        ("prepayment_allocation_pct", "Prepayment Allocation (%)", "Percentage of free liquidity (above the emergency fund and prepayment buffer) suggested for a single loan prepayment", 50.0, "Loans", 1)
     ]
 
     for rule_key, rule_name, desc, val, cat, enabled in default_rules:

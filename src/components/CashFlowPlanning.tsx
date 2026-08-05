@@ -420,20 +420,24 @@ export const CashFlowPlanning: React.FC<CashFlowPlanningProps> = ({ data, onRefr
                       );
                     })()}
 
-                    {/* Debt Burden Ratio */}
+                    {/* Debt Burden Ratio. Text and bar must share ONE threshold set - these
+                        used to disagree (text switched to danger-red at >40%, while the bar
+                        below it switched at >50%), showing a red number over a still-orange
+                        bar for the same ratio. */}
                     {latestFlow && (() => {
                       const debtRate = (latestFlow.emi / currentTotalIncome) * 100;
+                      const debtColor = debtRate <= 35 ? 'var(--success)' : (debtRate <= 50 ? 'var(--warning)' : 'var(--danger)');
                       return (
                         <div>
                           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', marginBottom: '6px' }}>
                             <span>Debt Burden Ratio (EMI ÷ Total Income)</span>
-                            <strong style={{ color: debtRate > 40 ? 'var(--danger)' : 'inherit' }}>{debtRate.toFixed(1)}%</strong>
+                            <strong style={{ color: debtRate > 35 ? debtColor : 'inherit' }}>{debtRate.toFixed(1)}%</strong>
                           </div>
                           <div style={{ width: '100%', height: '6px', background: 'rgba(255,255,255,0.05)', borderRadius: '50px', overflow: 'hidden' }}>
-                            <div style={{ 
-                              width: `${Math.min(debtRate, 100)}%`, 
-                              height: '100%', 
-                              background: debtRate <= 35 ? 'var(--success)' : (debtRate <= 50 ? 'var(--warning)' : 'var(--danger)'),
+                            <div style={{
+                              width: `${Math.min(debtRate, 100)}%`,
+                              height: '100%',
+                              background: debtColor,
                               borderRadius: '50px'
                             }}></div>
                           </div>

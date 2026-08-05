@@ -102,3 +102,64 @@ def test_insurance_reserve_goal_matched_by_category_not_name(test_db_path):
     assert len(insurance_recs) == 1
     assert insurance_recs[0]["status"] == "success"
     assert insurance_recs[0]["title"] == "Insurance Reserve Safe"
+
+
+def _high_interest_loan_scenario(cursor, liquid_balance, loan_outstanding, roi=10.0):
+    # A liquid account well above the default emergency fund target, plus a
+    # single high-ROI loan - the minimal shape generate_recommendations'
+    # "Check 3: Loan Prepayment Recommendations" branch needs to fire.
+    cursor.execute("INSERT INTO institutions (name) VALUES ('Test Bank')")
+    inst_id = cursor.lastrowid
+    cursor.execute("INSERT INTO accounts (name, institution_id, owner_id) VALUES ('Savings', ?, 1)", (inst_id,))
+    account_id = cursor.lastrowid
+    cursor.execute("""
+        INSERT INTO transactions (source_ref_type, source_ref_id, dest_ref_type, dest_ref_id, type, amount, transaction_date, notes)
+        VALUES ('None', NULL, 'Account', ?, 'Credit', ?, '2026-01-01', 'seed balance')
+    """, (account_id, liquid_balance))
+    loan_cat_id = _category_id(cursor, "Personal Loan")
+    cursor.execute(
+        "INSERT INTO liabilities (name, category_id, outstanding, interest_rate, emi, owner_id) VALUES ('Test Loan', ?, ?, ?, 10000, 1)",
+        (loan_cat_id, loan_outstanding, roi),
+    )
+
+
+def test_prepayment_suggestion_uses_configurable_allocation_percentage(test_db_path):
+    # Replaces decision_engine.py's old hardcoded `free_liquid * 0.5` - a
+    # financial_rules override must actually change the suggested amount, not
+    # just exist unused.
+    db.init_db()
+    conn = db.get_db_connection()
+    cur = conn.cursor()
+    _high_interest_loan_scenario(cur, liquid_balance=20000000.0, loan_outstanding=10000000.0)
+    cur.execute("UPDATE financial_rules SET value = 25.0 WHERE rule_key = 'prepayment_allocation_pct'")
+    conn.commit()
+
+    recs = decision_engine.generate_recommendations(conn)
+    conn.close()
+
+    loan_recs = [r for r in recs if r["category"] == "Loans" and r["action_type"] == "prepay"]
+    assert len(loan_recs) == 1
+    # free_liquid = 20,000,000 - 1,500,000 (default emergency target) = 18,500,000
+    # prepay_val = min(18,500,000 * 0.25, 10,000,000) = 4,625,000
+    assert loan_recs[0]["suggested_amount"] == 4625000.0
+    # rule_key stays high_interest_roi_threshold (the rec's pre-existing
+    # explainability link, with a matching knowledge article) even though the
+    # SUGGESTED AMOUNT is now driven by prepayment_allocation_pct - see the
+    # comment at its call site in decision_engine.py.
+    assert loan_recs[0]["rule_key"] == "high_interest_roi_threshold"
+
+
+def test_prepayment_suggestion_default_matches_prior_hardcoded_fifty_percent(test_db_path):
+    db.init_db()
+    conn = db.get_db_connection()
+    cur = conn.cursor()
+    _high_interest_loan_scenario(cur, liquid_balance=20000000.0, loan_outstanding=10000000.0)
+    conn.commit()
+
+    recs = decision_engine.generate_recommendations(conn)
+    conn.close()
+
+    loan_recs = [r for r in recs if r["category"] == "Loans" and r["action_type"] == "prepay"]
+    assert len(loan_recs) == 1
+    # free_liquid = 18,500,000; prepay_val = min(18,500,000 * 0.5, 10,000,000) = 9,250,000
+    assert loan_recs[0]["suggested_amount"] == 9250000.0

@@ -187,8 +187,22 @@ committed timeline. Distinct from the shipped phases above.
   TS port) rather than two documents describing two implementations.
 - **Config-over-code audit**: re-check `hardcoded_vs_dynamic.md` against
   the current `financial_rules` table for thresholds that could move to
-  DB-configuration but haven't yet (`docs/18-...md` §8). Largely already
-  the house pattern — this is a cleanup pass, not a new mechanism.
+  DB-configuration but haven't yet (`docs/18-...md` §8). **Done** — the
+  doc had drifted (3 rows claimed Hardcoded for rules that were already
+  `financial_rules`-backed); corrected those, added a new
+  `prepayment_allocation_pct` rule replacing the last hardcoded business
+  constant in the loan-prepayment recommendation (`decision_engine.py`'s
+  `free_liquid * 0.5`), and fixed a real bug the audit surfaced along the
+  way: `CashFlowPlanning.tsx`'s Debt Burden ratio colored its text label
+  red at `>40%` but its bar at `>50%` — the same metric disagreeing with
+  itself. See `backend/tests/test_decision_engine.py` for coverage.
+- **Ratio health meter redesign**: `hardcoded_vs_dynamic.md` §3 documents
+  what's actually implemented today (2-tier for most metrics, no
+  red/critical tier on Investment Rate/Expense Ratio/Liquidity, no
+  `financial_rules` backing except Savings Rate) versus a more complete
+  3-tier design across all five ratios. Deliberately not bundled into the
+  config-over-code audit above — it's a UI redesign (new tiers, new
+  Settings rows) rather than a like-for-like constant relocation.
 
 ## Explicitly Not Planned
 

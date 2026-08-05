@@ -16,6 +16,7 @@ def generate_recommendations(conn) -> list:
     high_roi_threshold = rules.get("high_interest_roi_threshold", {}).get("value", 7.5) if rules.get("high_interest_roi_threshold", {}).get("enabled", True) else 7.5
     prepay_min_buffer = rules.get("prepayment_min_liquid_buffer", {}).get("value", 50000.0) if rules.get("prepayment_min_liquid_buffer", {}).get("enabled", True) else 50000.0
     ins_renewal_alert_days = rules.get("insurance_renewal_alert_days", {}).get("value", 30.0) if rules.get("insurance_renewal_alert_days", {}).get("enabled", True) else 30.0
+    prepay_allocation_pct = rules.get("prepayment_allocation_pct", {}).get("value", 50.0) if rules.get("prepayment_allocation_pct", {}).get("enabled", True) else 50.0
     
     # 2. Fetch Accounts (liquid funds)
     cursor.execute("""
@@ -156,7 +157,7 @@ def generate_recommendations(conn) -> list:
         for loan in high_interest_loans:
             free_liquid = total_liquid - min_emergency_target
             if free_liquid > prepay_min_buffer:
-                prepay_val = min(free_liquid * 0.5, loan["outstanding"])
+                prepay_val = min(free_liquid * (prepay_allocation_pct / 100.0), loan["outstanding"])
                 recs.append({
                     "category": "Loans",
                     "title": f"Prepayment Recommended: {loan['name']}",
@@ -164,6 +165,13 @@ def generate_recommendations(conn) -> list:
                     "status": "warning",
                     "action_type": "prepay",
                     "suggested_amount": prepay_val,
+                    # Kept as high_interest_roi_threshold, not the new
+                    # prepayment_allocation_pct: this is the rec's existing
+                    # explainability link (InfoTooltip/AIExplainButton), and
+                    # the only knowledge article covering this recommendation
+                    # (loan-prepayment-roi-threshold) is keyed to this rule -
+                    # switching it would silently drop the "Learn more" icon
+                    # on an actionable recommendation with no article to show.
                     "rule_key": "high_interest_roi_threshold"
                 })
             else:
