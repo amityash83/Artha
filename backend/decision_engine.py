@@ -123,6 +123,7 @@ def _decide_loan_prepayments(loans: list, total_liquid: float, policy: dict) -> 
         if free_liquid > policy["prepayment_min_liquid_buffer"]:
             verdicts.append({
                 "tier": "prepay",
+                "loan_id": loan["id"],
                 "loan_name": loan["name"],
                 "lender": loan["lender"],
                 "roi": loan["roi"],
@@ -140,6 +141,7 @@ def _decide_loan_prepayments(loans: list, total_liquid: float, policy: dict) -> 
         else:
             verdicts.append({
                 "tier": "hold",
+                "loan_id": loan["id"],
                 "loan_name": loan["name"],
                 "roi": loan["roi"],
                 "rule_key": "high_interest_roi_threshold",
@@ -159,6 +161,12 @@ def _recommend_one_loan_prepayment(v: dict) -> dict:
             # See the comment at this rule_key's assignment in
             # _decide_loan_prepayments — deliberately not prepayment_allocation_pct.
             "rule_key": v["rule_key"],
+            # The liability this recommendation is about — lets the frontend
+            # navigate straight to it instead of substring-matching the loan's
+            # name out of `message` (fragile: a loan whose name is a substring
+            # of another loan's name, e.g. "Car" vs "Car Loan - Second", could
+            # resolve to the wrong liability). See Architecture/15-Roadmap.md.
+            "related_entity_id": v["loan_id"],
         }
     else:
         return {
@@ -169,6 +177,7 @@ def _recommend_one_loan_prepayment(v: dict) -> dict:
             "action_type": "info",
             "suggested_amount": 0.0,
             "rule_key": v["rule_key"],
+            "related_entity_id": v["loan_id"],
         }
 
 

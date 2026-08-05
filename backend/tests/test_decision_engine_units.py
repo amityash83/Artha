@@ -49,10 +49,11 @@ def test_decide_emergency_fund_healthy_when_goal_fully_funded():
 
 
 def test_decide_loan_prepayments_returns_prepay_tier_with_correct_arithmetic():
-    loans = [{"name": "Home Loan", "lender": "Bank A", "roi": 9.0, "outstanding": 5000000.0}]
+    loans = [{"id": 1, "name": "Home Loan", "lender": "Bank A", "roi": 9.0, "outstanding": 5000000.0}]
     v = decision_engine._decide_loan_prepayments(loans, total_liquid=20000000.0, policy=DEFAULT_POLICY)
     assert len(v) == 1
     assert v[0]["tier"] == "prepay"
+    assert v[0]["loan_id"] == 1
     # free_liquid = 20,000,000 - 1,500,000 = 18,500,000; prepay_amount = min(18,500,000 * 0.5, 5,000,000)
     assert v[0]["free_liquid"] == 18500000.0
     assert v[0]["prepay_amount"] == 5000000.0  # capped by outstanding, not the 50% share
@@ -60,11 +61,12 @@ def test_decide_loan_prepayments_returns_prepay_tier_with_correct_arithmetic():
 
 
 def test_decide_loan_prepayments_returns_hold_tier_when_liquidity_buffer_not_met():
-    loans = [{"name": "Car Loan", "lender": "Bank B", "roi": 9.0, "outstanding": 500000.0}]
+    loans = [{"id": 2, "name": "Car Loan", "lender": "Bank B", "roi": 9.0, "outstanding": 500000.0}]
     v = decision_engine._decide_loan_prepayments(loans, total_liquid=1500000.0, policy=DEFAULT_POLICY)
     assert len(v) == 1
     # free_liquid = 1,500,000 - 1,500,000 = 0, not > prepayment_min_liquid_buffer (50,000)
     assert v[0]["tier"] == "hold"
+    assert v[0]["loan_id"] == 2
     assert "prepay_amount" not in v[0]
 
 

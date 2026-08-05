@@ -213,13 +213,29 @@ committed timeline. Distinct from the shipped phases above.
     `backend/tests/test_cash_flow_simulation.py`, confirming both the old
     hardcoded cutoffs are gone and a `financial_rules` override actually
     changes the endpoint's output.
-  - `Dashboard.tsx` substring-matches a loan's name out of a recommendation's
-    free-text `message` field to resolve which liability to navigate to for
-    a prepay action, and `AIExplainButton`'s `recommendation_index` is a
-    positional fallback into a *freshly recomputed* `generate_recommendations()`
-    call from a separate request — both pre-existing fragilities, unrelated
-    to this refactor, that a future pass touching the recommendation
-    contract itself should address together.
+  - ~~`Dashboard.tsx` substring-matches a loan's name out of a
+    recommendation's free-text `message` field to resolve which liability
+    to navigate to for a prepay action~~ **Fixed.** The Loan Prepayment
+    check now carries the liability's real id directly as a new optional
+    `related_entity_id` field on the Recommendation contract (only
+    populated by this one check today; every other check's dict simply
+    omits it). `Dashboard.tsx` uses it directly — no more parsing the
+    loan's name out of `message`. Regression-tested with two loans in a
+    deliberate name-substring relationship ("Car" / "Car Loan - Second")
+    to prove each resolves to its own correct liability.
+
+    **Still open**: `AIExplainButton`'s `recommendation_index` positional
+    fallback into a *freshly recomputed* `generate_recommendations()` call
+    from a separate request (used for `rule_key: None` recommendations —
+    Villa Fund, Goal Funding Constraint violations). `related_entity_id`
+    doesn't fix this on its own, since `backend/ai/context.py`'s
+    `build_explain_context` still only matches by `rule_key` or position —
+    extending it to also match by `related_entity_id` (once Villa Fund/
+    Goal Funding violations are given one, analogous to the Loans fix
+    above) is a real follow-up, deliberately not bundled in here since it
+    means changing `build_explain_context`'s own matching logic, code this
+    session was otherwise careful to leave untouched given how central and
+    fragile it is to the opt-in AI Explain feature.
 - **Formula library / eliminate the Python↔TypeScript reward-math
   duplication**: `resolve_reward_rate` in `backend/calculations.py` and
   its hand-ported twin in `CreditCards.tsx`'s `calculatorRecommendations`

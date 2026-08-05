@@ -431,6 +431,12 @@ export interface Recommendation {
   action_type: 'prepay' | 'invest' | 'save' | 'info';
   suggested_amount: number;
   rule_key: string | null;
+  // The liability/asset/goal this recommendation is about, when applicable
+  // (currently only the Loans category's prepayment checks set this) — lets
+  // a consumer navigate straight to the right entity instead of parsing it
+  // out of `message`. Absent (not just null) on recommendations with no
+  // natural target entity.
+  related_entity_id?: number | null;
 }
 
 export interface AISettings {

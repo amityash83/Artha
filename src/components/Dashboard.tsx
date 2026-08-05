@@ -285,10 +285,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, onNavigate }) => {
 
   const handleRecommendationAction = (rec: any) => {
     if (rec.action_type === 'prepay') {
-      const activeLiability = liabilities.find(l => rec.message.includes(l.name));
+      // related_entity_id is set directly by decision_engine.py — previously
+      // this substring-matched the loan's name out of rec.message, which
+      // could resolve to the wrong liability if one loan's name was a
+      // substring of another's (e.g. "Car" vs "Car Loan - Second").
       onNavigate('simulations', {
         scenario_type: 'close_loan',
-        loan_id: activeLiability?.id || null
+        loan_id: rec.related_entity_id ?? null
       });
     } else {
       onNavigate('simulations');

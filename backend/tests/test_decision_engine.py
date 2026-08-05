@@ -128,6 +128,7 @@ def _high_interest_loan_scenario(cursor, liquid_balance, loan_outstanding, roi=1
         "INSERT INTO liabilities (name, category_id, outstanding, interest_rate, emi, owner_id) VALUES ('Test Loan', ?, ?, ?, 10000, 1)",
         (loan_cat_id, loan_outstanding, roi),
     )
+    return cursor.lastrowid
 
 
 def test_prepayment_suggestion_uses_configurable_allocation_percentage(test_db_path):
@@ -170,6 +171,34 @@ def test_prepayment_suggestion_default_matches_prior_hardcoded_fifty_percent(tes
     assert len(loan_recs) == 1
     # free_liquid = 18,500,000; prepay_val = min(18,500,000 * 0.5, 10,000,000) = 9,250,000
     assert loan_recs[0]["suggested_amount"] == 9250000.0
+
+
+def test_prepayment_recommendation_carries_the_actual_liability_id(test_db_path):
+    # Previously the frontend had to substring-match the loan's name out of
+    # `message` to know which liability a prepay recommendation was about -
+    # fragile if one loan's name is a substring of another's. Confirms
+    # related_entity_id carries the real liability id directly, and that two
+    # loans with a name-substring relationship each get their OWN correct id
+    # (not whichever one happens to match first).
+    db.init_db()
+    conn = db.get_db_connection()
+    cur = conn.cursor()
+    car_id = _high_interest_loan_scenario(cur, liquid_balance=20000000.0, loan_outstanding=500000.0)
+    cur.execute("UPDATE liabilities SET name = 'Car' WHERE id = ?", (car_id,))
+    loan_cat_id = _category_id(cur, "Personal Loan")
+    cur.execute(
+        "INSERT INTO liabilities (name, category_id, outstanding, interest_rate, emi, owner_id) VALUES ('Car Loan - Second', ?, 300000, 12.0, 5000, 1)",
+        (loan_cat_id,),
+    )
+    car_loan_second_id = cur.lastrowid
+    conn.commit()
+
+    recs = decision_engine.generate_recommendations(conn)
+    conn.close()
+
+    loan_recs = {r["title"]: r for r in recs if r["category"] == "Loans" and r["action_type"] == "prepay"}
+    assert loan_recs["Prepayment Recommended: Car"]["related_entity_id"] == car_id
+    assert loan_recs["Prepayment Recommended: Car Loan - Second"]["related_entity_id"] == car_loan_second_id
 
 
 def _seed_liquid_account(cursor, balance):
