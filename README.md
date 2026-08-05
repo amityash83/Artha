@@ -86,6 +86,9 @@ npm start                       # Windows: Vite + FastAPI + Electron, all at onc
 
 Requires [Node.js](https://nodejs.org/) v20+ and [Python](https://www.python.org/) v3.12+.
 
+For a more detailed step-by-step (including how to produce your own portable
+build), see [BUILD_GUIDE.md](BUILD_GUIDE.md).
+
 ### 3. Docker / web deployment
 
 For running Artha on a home server or shared machine instead of as a desktop app:
