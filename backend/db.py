@@ -1163,7 +1163,17 @@ def init_db():
         ("debt_burden_healthy_threshold", "Debt Burden Healthy Threshold (%)", "EMI ÷ Income at or below this is shown as healthy", 35.0, "Loans", 1),
         ("debt_burden_critical_threshold", "Debt Burden Critical Threshold (%)", "EMI ÷ Income above this is shown as critical", 50.0, "Loans", 1),
         ("liquidity_buffer_healthy_months", "Liquidity Buffer Healthy Threshold (months)", "Liquid assets covering at least this many months of expenses is shown as healthy", 6.0, "Liquidity", 1),
-        ("liquidity_buffer_critical_months", "Liquidity Buffer Critical Threshold (months)", "Liquid assets covering fewer than this many months of expenses is shown as critical", 3.0, "Liquidity", 1)
+        ("liquidity_buffer_critical_months", "Liquidity Buffer Critical Threshold (months)", "Liquid assets covering fewer than this many months of expenses is shown as critical", 3.0, "Liquidity", 1),
+        # simulate_cash_flow (the Cash Flow Planning simulator's "what if" tool)
+        # used to hardcode its own copy of debt/savings thresholds (>40%/<20%)
+        # that didn't match debt_burden_critical_threshold(50)/
+        # target_savings_rate(35) above — a third, inconsistent copy of the
+        # same concept CashFlowPlanning.tsx's ratio meters and decision_engine.py
+        # both already read from financial_rules. It now reads those same two
+        # rules instead of its own values. windfall_prepayment_allocation_pct
+        # replaces a separate hardcoded 70/30 bonus-allocation split that had
+        # no existing configurable counterpart at all.
+        ("windfall_prepayment_allocation_pct", "Windfall Prepayment Allocation (%)", "Percentage of a one-time bonus/windfall the cash-flow simulator suggests allocating toward loan prepayment or investments, versus keeping liquid", 70.0, "Cash Flow", 1)
     ]
 
     for rule_key, rule_name, desc, val, cat, enabled in default_rules:

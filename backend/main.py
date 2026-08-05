@@ -3633,7 +3633,18 @@ def delete_cash_flow(cf_id: int):
 
 @app.post("/api/calculations/cash-flow/simulate")
 def simulate_cash_flow(req: CashFlowSimulationRequest):
+    conn = get_db_connection()
+    cursor = conn.cursor()
     try:
+        # Read the SAME configurable thresholds CashFlowPlanning.tsx's ratio
+        # meters and decision_engine.py's Loan Prepayment check already use,
+        # rather than this endpoint's own previously-hardcoded (and
+        # inconsistent) 40%/20%/70% copies — see the comment on
+        # windfall_prepayment_allocation_pct in db.py's default_rules.
+        debt_burden_critical = get_tax_rule_value(cursor, "debt_burden_critical_threshold", 50.0)
+        target_savings_rate = get_tax_rule_value(cursor, "target_savings_rate", 35.0)
+        windfall_prepayment_pct = get_tax_rule_value(cursor, "windfall_prepayment_allocation_pct", 70.0)
+
         # 1. Current State Calculations
         curr_income = req.net_salary + req.other_income
         curr_expenses = req.household_expenses + req.one_time_expenses
@@ -3685,15 +3696,15 @@ def simulate_cash_flow(req: CashFlowSimulationRequest):
         if sim_surplus > curr_surplus:
             extra = sim_surplus - curr_surplus
             recommendations.append(f"Allocate the extra surplus of ₹{extra:,.0f}/month toward increasing your Mutual Fund SIP or prepaying high-interest loans.")
-        if sim_debt_ratio > 40:
-            recommendations.append("Warning: Debt burden ratio exceeds 40%. Consider deferring new loans and focusing on debt prepayment.")
-        elif sim_savings_rate < 20:
-            recommendations.append("Notice: Savings rate is below 20%. Look for areas to reduce discretionary household spending.")
+        if sim_debt_ratio > debt_burden_critical:
+            recommendations.append(f"Warning: Debt burden ratio exceeds {debt_burden_critical:.0f}%. Consider deferring new loans and focusing on debt prepayment.")
+        elif sim_savings_rate < target_savings_rate:
+            recommendations.append(f"Notice: Savings rate is below your {target_savings_rate:.0f}% target. Look for areas to reduce discretionary household spending.")
         else:
             recommendations.append("Your cash flow parameters are healthy. Consider mapping extra savings to long-term goals.")
-            
+
         if req.one_time_bonus > 0:
-            recommendations.append(f"We recommend allocating 70% of the ₹{req.one_time_bonus:,.0f} bonus toward loan prepayments or long-term investments, keeping 30% for emergency liquidity or lifestyle expenses.")
+            recommendations.append(f"We recommend allocating {windfall_prepayment_pct:.0f}% of the ₹{req.one_time_bonus:,.0f} bonus toward loan prepayments or long-term investments, keeping {100 - windfall_prepayment_pct:.0f}% for emergency liquidity or lifestyle expenses.")
             
         return {
             "current": {
@@ -3725,6 +3736,8 @@ def simulate_cash_flow(req: CashFlowSimulationRequest):
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        conn.close()
 
 if __name__ == "__main__":
     import uvicorn

@@ -203,12 +203,16 @@ committed timeline. Distinct from the shipped phases above.
     first attempt at this fix ignored the person filter entirely, which
     would have reintroduced the same "badge disagrees with the number above
     it" problem via a different axis).
-  - `main.py`'s `simulate_cash_flow` (the Cash Flow Planning simulator)
-    hardcodes a third, independent copy of debt/savings thresholds
-    (`&gt;40`/`&lt;20`) that don't even match the configurable
-    `debt_burden_critical_threshold`(50)/`target_savings_rate`(35) values
-    `CashFlowPlanning.tsx`'s ratio meters and `decision_engine.py` both
-    already read from `financial_rules`.
+  - ~~`main.py`'s `simulate_cash_flow` hardcodes a third, independent copy
+    of debt/savings thresholds~~ **Fixed.** Now reads
+    `debt_burden_critical_threshold`/`target_savings_rate` — the same rules
+    `CashFlowPlanning.tsx`'s ratio meters and `decision_engine.py` already
+    use — instead of its own hardcoded 40%/20%. Its separate hardcoded
+    70/30 bonus-allocation split (no prior configurable counterpart) is now
+    `windfall_prepayment_allocation_pct`. Covered by 6 new tests in
+    `backend/tests/test_cash_flow_simulation.py`, confirming both the old
+    hardcoded cutoffs are gone and a `financial_rules` override actually
+    changes the endpoint's output.
   - `Dashboard.tsx` substring-matches a loan's name out of a recommendation's
     free-text `message` field to resolve which liability to navigate to for
     a prepay action, and `AIExplainButton`'s `recommendation_index` is a

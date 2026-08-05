@@ -224,3 +224,15 @@ def test_init_db_seeds_ratio_health_meter_rules(initialized_db):
         assert row is not None, f"{rule_key} was not seeded"
         assert row["value"] == expected_value
         assert row["is_enabled"] == 1
+
+
+def test_init_db_seeds_windfall_prepayment_allocation_rule(initialized_db):
+    # simulate_cash_flow's bonus-allocation recommendation reads this instead
+    # of its old hardcoded 70/30 split.
+    conn = initialized_db
+    cur = conn.cursor()
+    cur.execute("SELECT value, is_enabled FROM financial_rules WHERE rule_key = 'windfall_prepayment_allocation_pct'")
+    row = cur.fetchone()
+    assert row is not None
+    assert row["value"] == 70.0
+    assert row["is_enabled"] == 1
