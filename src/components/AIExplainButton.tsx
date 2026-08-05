@@ -9,6 +9,13 @@ interface AIExplainButtonProps {
   recommendationIndex?: number;
   contextNote?: string;
   size?: number;
+  // Disambiguates which recommendation is meant when more than one shares
+  // ruleKey (e.g. two loans both due for prepayment) or has no ruleKey at
+  // all (Villa Fund, Goal Funding violations) — both required together,
+  // since related entity ids aren't unique across categories/tables on
+  // their own. See backend/ai/context.py's build_explain_context.
+  category?: string;
+  relatedEntityId?: number | null;
 }
 
 // Sibling to InfoTooltip, not a variant of it — InfoTooltip is deliberately
@@ -16,7 +23,7 @@ interface AIExplainButtonProps {
 // is the one place that calls out to a live AI provider, so it's kept as its
 // own component rather than changing InfoTooltip's no-network contract.
 export const AIExplainButton: React.FC<AIExplainButtonProps> = ({
-  aiConfigured, ruleKey, recommendationIndex, contextNote, size = 14,
+  aiConfigured, ruleKey, recommendationIndex, contextNote, size = 14, category, relatedEntityId,
 }) => {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -34,7 +41,13 @@ export const AIExplainButton: React.FC<AIExplainButtonProps> = ({
       const res = await fetch(`${API_BASE_URL}/api/ai/explain`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rule_key: ruleKey, recommendation_index: recommendationIndex, context_note: contextNote || '' }),
+        body: JSON.stringify({
+          rule_key: ruleKey,
+          recommendation_index: recommendationIndex,
+          context_note: contextNote || '',
+          category,
+          related_entity_id: relatedEntityId,
+        }),
       });
       const json = await res.json();
       if (res.ok) {

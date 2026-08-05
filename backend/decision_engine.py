@@ -231,7 +231,7 @@ def _decide_villa_fund(goals: list):
     gap = villa_goal["target_amount"] - villa_goal["current_amount"]
     if gap <= 0:
         return None
-    return {"gap": gap, "expected_completion": villa_goal["expected_completion"], "rule_key": None}
+    return {"goal_id": villa_goal["id"], "gap": gap, "expected_completion": villa_goal["expected_completion"], "rule_key": None}
 
 
 def _recommend_villa_fund(v):
@@ -245,13 +245,18 @@ def _recommend_villa_fund(v):
         "action_type": "save",
         "suggested_amount": v["gap"],
         "rule_key": v["rule_key"],
+        # See the comment on the Loans check's related_entity_id — this
+        # check's rule_key is always None, so an AI-explain request has no
+        # other way to disambiguate this recommendation than by entity id.
+        "related_entity_id": v["goal_id"],
     }
 
 
 def _decide_goal_funding_violations(violations: list) -> list:
     # Not policy-driven either (rule_key stays None) — no `policy` parameter.
     return [
-        {"goal_name": v["goal_name"], "category_name": v["category_name"], "asset_name": v["asset_name"], "rule_key": None}
+        {"goal_id": v["goal_id"], "goal_name": v["goal_name"], "category_name": v["category_name"],
+         "asset_name": v["asset_name"], "rule_key": None}
         for v in violations
     ]
 
@@ -265,6 +270,11 @@ def _recommend_one_goal_funding_violation(v: dict) -> dict:
         "action_type": "info",
         "suggested_amount": 0.0,
         "rule_key": v["rule_key"],
+        # A goal can have more than one funding violation (multiple excluded
+        # categories) — goal_id alone doesn't uniquely pick one of several,
+        # but it's still strictly better than the pure positional fallback
+        # this replaces for the common case of a single violation per goal.
+        "related_entity_id": v["goal_id"],
     }
 
 
@@ -284,6 +294,7 @@ def _decide_insurance_renewals(policies: list, policy: dict, today: date = None)
                 days_left = (ren_date - today_dt).days
                 if 0 <= days_left <= policy["insurance_renewal_alert_days"]:
                     verdicts.append({
+                        "asset_id": ins_policy["asset_id"],
                         "company": ins_policy["company"],
                         "premium": premium,
                         "days_left": days_left,
@@ -304,6 +315,10 @@ def _recommend_one_insurance_renewal(v: dict) -> dict:
         "action_type": "info",
         "suggested_amount": v["premium"],
         "rule_key": v["rule_key"],
+        # Multiple policies can share this same rule_key (several due at once)
+        # — asset_id disambiguates which one an AI-explain request is about,
+        # the same problem the Loans check's related_entity_id solves.
+        "related_entity_id": v["asset_id"],
     }
 
 
@@ -361,7 +376,7 @@ def generate_recommendations(conn) -> list:
     # name.
     cursor.execute("""
         SELECT
-            g.name, g.target_amount,
+            g.id, g.name, g.target_amount,
             CASE WHEN EXISTS (SELECT 1 FROM goal_holdings gh WHERE gh.goal_id = g.id)
                 THEN COALESCE(
                     (
@@ -383,7 +398,7 @@ def generate_recommendations(conn) -> list:
     # 5. Fetch Goal Funding Constraint violations (Check 5b's data source —
     # unrelated to financial_rules, a separate allow/deny-list table)
     cursor.execute("""
-        SELECT g.name as goal_name, cat.name as category_name, a.name as asset_name
+        SELECT g.id as goal_id, g.name as goal_name, cat.name as category_name, a.name as asset_name
         FROM goal_funding_constraints gfc
         JOIN goals g ON g.id = gfc.goal_id
         JOIN goal_holdings gh ON gh.goal_id = gfc.goal_id
@@ -394,7 +409,7 @@ def generate_recommendations(conn) -> list:
 
     # 6. Fetch Insurance policies with a renewal date
     cursor.execute("""
-        SELECT inst.name as company, ins.renewal_date, ins.premium
+        SELECT a.id as asset_id, inst.name as company, ins.renewal_date, ins.premium
         FROM assets a
         LEFT JOIN institutions inst ON a.institution_id = inst.id
         LEFT JOIN insurance_details ins ON ins.asset_id = a.id

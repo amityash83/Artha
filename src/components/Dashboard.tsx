@@ -609,6 +609,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, onNavigate }) => {
                       ruleKey={rec.rule_key || undefined}
                       recommendationIndex={i}
                       contextNote={`Dashboard recommendation: ${rec.category}`}
+                      category={rec.category}
+                      relatedEntityId={rec.related_entity_id}
                     />
                   </h4>
                   <p style={{ fontSize: '11.5px', color: 'var(--text-secondary)', lineHeight: '1.4' }}>{rec.message}</p>

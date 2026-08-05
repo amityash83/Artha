@@ -2343,6 +2343,12 @@ class AIExplainRequest(BaseModel):
     rule_key: Optional[str] = None
     recommendation_index: Optional[int] = None
     context_note: Optional[str] = ""
+    # Disambiguates which recommendation is meant when more than one shares
+    # the same rule_key (e.g. two loans both due for prepayment) or has no
+    # rule_key at all (Villa Fund, Goal Funding violations) — see
+    # backend/ai/context.py's build_explain_context for the resolution order.
+    category: Optional[str] = None
+    related_entity_id: Optional[int] = None
 
 class AIAskRequest(BaseModel):
     question: str
@@ -2418,7 +2424,10 @@ def ai_explain(req: AIExplainRequest):
         if not row or row["provider"] == "none":
             raise HTTPException(status_code=400, detail="AI Assistant is not configured")
         provider = get_provider(dict(row))
-        system_prompt, user_prompt = build_explain_context(conn, req.rule_key, req.recommendation_index, req.context_note)
+        system_prompt, user_prompt = build_explain_context(
+            conn, req.rule_key, req.recommendation_index, req.context_note,
+            category=req.category, related_entity_id=req.related_entity_id,
+        )
         try:
             reply = provider.complete(system_prompt, user_prompt, max_tokens=row["max_tokens"] or 500)
         except AIProviderError as e:

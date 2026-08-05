@@ -432,10 +432,14 @@ export interface Recommendation {
   suggested_amount: number;
   rule_key: string | null;
   // The liability/asset/goal this recommendation is about, when applicable
-  // (currently only the Loans category's prepayment checks set this) — lets
-  // a consumer navigate straight to the right entity instead of parsing it
-  // out of `message`. Absent (not just null) on recommendations with no
-  // natural target entity.
+  // (Loans, Insurance Renewal, Villa Fund, Goal Funding checks set this;
+  // Emergency Fund/Insurance Reserve/Debt-Free Liquidity never produce more
+  // than one active rec each, so it's omitted there) — lets a consumer
+  // navigate straight to the right entity instead of parsing it out of
+  // `message`, and lets AIExplainButton disambiguate which of several
+  // same-category recommendations was clicked (see backend/ai/context.py's
+  // build_explain_context). Absent (not just null) on recommendations with
+  // no natural target entity.
   related_entity_id?: number | null;
 }
 

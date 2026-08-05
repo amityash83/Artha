@@ -11,18 +11,41 @@ SYSTEM_PROMPT_BASE = (
 )
 
 
-def build_explain_context(conn, rule_key=None, recommendation_index=None, context_note=""):
+def build_explain_context(conn, rule_key=None, recommendation_index=None, context_note="",
+                           category=None, related_entity_id=None):
     """
     Builds a prompt that explains an already-computed recommendation or rule in
     plain language. Never asks the model to compute anything — only to explain
     numbers/messages generate_recommendations() (or financial_rules) already produced.
+
+    Resolution order, most to least specific:
+    1. (category, related_entity_id) — unambiguous even when multiple active
+       recommendations share the same rule_key (e.g. two loans both qualify
+       for prepayment, or two insurance policies are due at once — a bare
+       rule_key match below would always silently pick the FIRST one) or have
+       no rule_key at all (Villa Fund, Goal Funding violations). category is
+       required alongside related_entity_id since entity ids aren't globally
+       unique across tables (a goal id and a liability id can coincide).
+    2. rule_key alone — the original behavior, kept as a fallback for checks
+       that never produce more than one active recommendation at a time
+       (Emergency Fund, Insurance Reserve, Debt-Free Liquidity), where this
+       was never actually ambiguous.
+    3. recommendation_index — a last-resort positional fallback, fragile
+       across two separate requests recomputing generate_recommendations()
+       independently; superseded by (1) wherever the frontend now sends
+       category+related_entity_id.
     """
     cursor = conn.cursor()
     recs = generate_recommendations(conn)
     target = None
-    if rule_key:
+    if related_entity_id is not None and category:
+        target = next(
+            (r for r in recs if r.get("category") == category and r.get("related_entity_id") == related_entity_id),
+            None,
+        )
+    if not target and rule_key:
         target = next((r for r in recs if r.get("rule_key") == rule_key), None)
-    elif recommendation_index is not None and 0 <= recommendation_index < len(recs):
+    if not target and recommendation_index is not None and 0 <= recommendation_index < len(recs):
         target = recs[recommendation_index]
 
     if not target and rule_key:

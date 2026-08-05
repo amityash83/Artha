@@ -216,26 +216,31 @@ committed timeline. Distinct from the shipped phases above.
   - ~~`Dashboard.tsx` substring-matches a loan's name out of a
     recommendation's free-text `message` field to resolve which liability
     to navigate to for a prepay action~~ **Fixed.** The Loan Prepayment
-    check now carries the liability's real id directly as a new optional
-    `related_entity_id` field on the Recommendation contract (only
-    populated by this one check today; every other check's dict simply
-    omits it). `Dashboard.tsx` uses it directly — no more parsing the
-    loan's name out of `message`. Regression-tested with two loans in a
-    deliberate name-substring relationship ("Car" / "Car Loan - Second")
-    to prove each resolves to its own correct liability.
-
-    **Still open**: `AIExplainButton`'s `recommendation_index` positional
-    fallback into a *freshly recomputed* `generate_recommendations()` call
-    from a separate request (used for `rule_key: None` recommendations —
-    Villa Fund, Goal Funding Constraint violations). `related_entity_id`
-    doesn't fix this on its own, since `backend/ai/context.py`'s
-    `build_explain_context` still only matches by `rule_key` or position —
-    extending it to also match by `related_entity_id` (once Villa Fund/
-    Goal Funding violations are given one, analogous to the Loans fix
-    above) is a real follow-up, deliberately not bundled in here since it
-    means changing `build_explain_context`'s own matching logic, code this
-    session was otherwise careful to leave untouched given how central and
-    fragile it is to the opt-in AI Explain feature.
+    check carries the liability's real id as a new optional
+    `related_entity_id` field on the Recommendation contract. `Dashboard.tsx`
+    uses it directly — no more parsing the loan's name out of `message`.
+    Regression-tested with two loans in a deliberate name-substring
+    relationship ("Car" / "Car Loan - Second") to prove each resolves to
+    its own correct liability.
+  - ~~`AIExplainButton`'s `recommendation_index` positional fallback into a
+    freshly recomputed `generate_recommendations()` call from a separate
+    request~~ **Fixed.** Investigating this surfaced a sharper, previously
+    unknown version of the same bug: `build_explain_context`'s `rule_key`
+    match (`next((r for r in recs if r.get("rule_key") == rule_key), None)`)
+    always returns the FIRST match — so with two loans both qualifying for
+    prepayment, or two insurance policies both due for renewal (both
+    genuinely possible, both sharing one `rule_key`), clicking "explain" on
+    the SECOND card silently showed the explanation for the FIRST one. Every
+    per-item check now carries `related_entity_id` (Insurance Renewal's
+    asset id, Villa Fund's and Goal Funding violations' goal id, alongside
+    the Loans fix above), and `build_explain_context`/`AIExplainButton`/
+    `/api/ai/explain` all thread a new `(category, related_entity_id)` pair
+    through as the primary resolution step, falling back to the original
+    `rule_key`-then-`recommendation_index` order when either is absent —
+    fully backward compatible. 5 new tests in `backend/tests/
+    test_ai_context.py` cover the disambiguation directly, including a
+    same-id-different-category case proving `category` is load-bearing, not
+    decorative.
 - **Formula library / eliminate the Python↔TypeScript reward-math
   duplication**: `resolve_reward_rate` in `backend/calculations.py` and
   its hand-ported twin in `CreditCards.tsx`'s `calculatorRecommendations`

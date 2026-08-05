@@ -330,6 +330,7 @@ def _seed_insurance_policy(cursor, renewal_date_str, premium=12000.0):
         "INSERT INTO insurance_details (asset_id, renewal_date, premium) VALUES (?, ?, ?)",
         (asset_id, renewal_date_str, premium),
     )
+    return asset_id
 
 
 def test_insurance_renewal_within_window_flagged(test_db_path):
@@ -376,3 +377,66 @@ def test_insurance_renewal_past_date_not_flagged(test_db_path):
     conn.close()
 
     assert [r for r in recs if r["category"] == "Insurance Renewal"] == []
+
+
+def test_insurance_renewal_recommendation_carries_the_actual_asset_id(test_db_path):
+    # Multiple policies can be due at once, all sharing rule_key
+    # 'insurance_renewal_alert_days' - related_entity_id is what lets an
+    # AI-explain request disambiguate which specific policy was clicked.
+    db.init_db()
+    conn = db.get_db_connection()
+    cur = conn.cursor()
+    renewal_date = (date.today() + timedelta(days=5)).strftime("%Y-%m-%d")
+    asset_id = _seed_insurance_policy(cur, renewal_date)
+    conn.commit()
+
+    recs = decision_engine.generate_recommendations(conn)
+    conn.close()
+
+    renewal_recs = [r for r in recs if r["category"] == "Insurance Renewal"]
+    assert len(renewal_recs) == 1
+    assert renewal_recs[0]["related_entity_id"] == asset_id
+
+
+def test_villa_fund_recommendation_carries_the_actual_goal_id(test_db_path):
+    db.init_db()
+    conn = db.get_db_connection()
+    cur = conn.cursor()
+    villa_cat_id = _category_id(cur, "Villa Fund")
+    cur.execute(
+        "INSERT INTO goals (name, target_amount, current_amount, category_id) VALUES (?, ?, ?, ?)",
+        ("Dream Home Corpus", 5000000.0, 2000000.0, villa_cat_id),
+    )
+    goal_id = cur.lastrowid
+    conn.commit()
+
+    recs = decision_engine.generate_recommendations(conn)
+    conn.close()
+
+    villa_recs = [r for r in recs if r["category"] == "Villa Fund"]
+    assert len(villa_recs) == 1
+    assert villa_recs[0]["related_entity_id"] == goal_id
+
+
+def test_goal_funding_violation_carries_the_actual_goal_id(test_db_path):
+    db.init_db()
+    conn = db.get_db_connection()
+    cur = conn.cursor()
+    excluded_cat_id = _category_id(cur, "Stock")
+    cur.execute("INSERT INTO goals (name, target_amount) VALUES ('Villa Corpus', 5000000)")
+    goal_id = cur.lastrowid
+    cur.execute(
+        "INSERT INTO assets (name, category_id, owner_id, current_value) VALUES ('Some Stock', ?, 1, 100000)",
+        (excluded_cat_id,),
+    )
+    asset_id = cur.lastrowid
+    cur.execute("INSERT INTO goal_holdings (goal_id, asset_id) VALUES (?, ?)", (goal_id, asset_id))
+    cur.execute("INSERT INTO goal_funding_constraints (goal_id, excluded_category_id) VALUES (?, ?)", (goal_id, excluded_cat_id))
+    conn.commit()
+
+    recs = decision_engine.generate_recommendations(conn)
+    conn.close()
+
+    violation_recs = [r for r in recs if r["category"] == "Goal Funding"]
+    assert len(violation_recs) == 1
+    assert violation_recs[0]["related_entity_id"] == goal_id
