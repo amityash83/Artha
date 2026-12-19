@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Account, Category, Institution, Asset, Liability, Goal, Person } from '../types';
 import { DynamicForm } from './DynamicForm';
-import { Plus, Search } from 'lucide-react';
+import { Plus, RefreshCw, Search } from 'lucide-react';
 import { ConfirmAction } from './settings/ui';
 import { formatDate, formatINR } from '../format';
 import { API_BASE_URL } from '../config';
@@ -187,6 +187,37 @@ export const EntityGrid: React.FC<EntityGridProps> = ({
   searchSeed,
 }) => {
   const [searchQuery, setSearchQuery] = useState(searchSeed?.text ?? '');
+  const [refreshingNavs, setRefreshingNavs] = useState(false);
+
+  const hasAmfiFunds = entityType === 'assets' && entities.some(
+    (e) => e.category_name === 'Mutual Fund' && String(e.amfi_scheme_code || '').trim().length > 0
+  );
+
+  const handleRefreshNavs = async () => {
+    setRefreshingNavs(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/assets/refresh-navs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Could not refresh NAVs.');
+      const updatedCount = Array.isArray(data.updated) ? data.updated.length : 0;
+      const skippedCount = Array.isArray(data.skipped) ? data.skipped.length : 0;
+      showToast?.(
+        updatedCount > 0
+          ? `Updated ${updatedCount} mutual fund${updatedCount === 1 ? '' : 's'} from AMFI${skippedCount ? ` (${skippedCount} skipped)` : ''}.`
+          : `No mutual funds updated${skippedCount ? ` (${skippedCount} skipped)` : ''}.`,
+        updatedCount > 0 ? 'success' : 'info'
+      );
+      if (updatedCount > 0) onRefresh();
+    } catch (err: any) {
+      showToast?.(err.message || 'Could not refresh NAVs.', 'error');
+    } finally {
+      setRefreshingNavs(false);
+    }
+  };
   const [editingEntity, setEditingEntity] = useState<any | null>(null);
   const [isAdding, setIsAdding] = useState(false);
   // Category the add form opens on (a group's "Add" link or an empty-state button).
@@ -541,6 +572,12 @@ export const EntityGrid: React.FC<EntityGridProps> = ({
               <input type="search" placeholder="Search" className="form-control" aria-label={`Search ${PAGE_TEXT[entityType].title.toLowerCase()}`}
                 value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} />
             </div>
+          )}
+          {hasAmfiFunds && (
+            <button type="button" className="btn btn-secondary" disabled={refreshingNavs} onClick={() => void handleRefreshNavs()}
+              title="Fetch latest public NAVs from AMFI for funds with an AMFI scheme code">
+              <RefreshCw size={14} /> {refreshingNavs ? 'Refreshing…' : 'Refresh NAVs'}
+            </button>
           )}
           <button className="btn btn-primary eg-add" onClick={() => startAdd()}>
             <Plus size={15} /> {PAGE_TEXT[entityType].add}

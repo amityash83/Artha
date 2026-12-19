@@ -142,7 +142,10 @@ export const DynamicForm: React.FC<DynamicFormProps> = ({
         standardFields['status'] = 'select_status';
         standardFields['owner_id'] = 'person_select';
         // A fund's type decides its risk (backend/risk.py) and its tax treatment.
-        if (categoryName === 'Mutual Fund') standardFields['fund_type'] = 'select_fund_type';
+        if (categoryName === 'Mutual Fund') {
+          standardFields['fund_type'] = 'select_fund_type';
+          standardFields['amfi_scheme_code'] = 'text';
+        }
         standardFields['risk_level'] = 'select_risk';
       } else {
         standardFields['institution_id'] = 'institution_select';
@@ -413,6 +416,7 @@ export const DynamicForm: React.FC<DynamicFormProps> = ({
       risk_level: 'Risk',
       goal_mapping: 'Counts towards goal',
       fund_type: 'Fund type',
+      amfi_scheme_code: 'AMFI scheme code (optional)',
       low_risk_only: 'Only low-risk holdings',
       linked_liability_ids: 'Loans on this property',
       linked_asset_id: 'Property it paid for',

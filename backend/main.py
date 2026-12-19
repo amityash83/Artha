@@ -66,6 +66,7 @@ from backend.routers.backups import router as backups_router
 from backend.routers.cash_flow import router as cash_flow_router
 from backend.routers.documents import router as documents_router, DOCUMENT_REF_TYPE_MAP
 from backend.routers.knowledge import router as knowledge_router, _shape_knowledge_row
+from backend.routers.nav import router as nav_router
 from backend.routers.simulations import router as simulations_router
 from backend.routers.snapshots import router as snapshots_router
 from backend.routers.statements import router as statements_router
@@ -75,6 +76,7 @@ app.include_router(backups_router)
 app.include_router(cash_flow_router)
 app.include_router(documents_router)
 app.include_router(knowledge_router)
+app.include_router(nav_router)
 app.include_router(simulations_router)
 app.include_router(snapshots_router)
 app.include_router(statements_router)
