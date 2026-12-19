@@ -11,13 +11,23 @@ import backend.db as db
 
 
 def _touch_db(value="x"):
+    path = db.get_db_path()
+    floor = os.path.getmtime(path) if os.path.exists(path) else 0.0
+    bdir = os.path.join(db.get_db_dir(), "backups")
+    if os.path.isdir(bdir):
+        for name in os.listdir(bdir):
+            if name.endswith(".db"):
+                floor = max(floor, os.path.getmtime(os.path.join(bdir, name)))
     conn = db.get_db_connection()
     conn.execute("CREATE TABLE IF NOT EXISTS backup_probe (v TEXT)")
     conn.execute("DELETE FROM backup_probe")
     conn.execute("INSERT INTO backup_probe VALUES (?)", (value,))
     conn.commit()
     conn.close()
-    time.sleep(0.05)  # keep each write's mtime distinct (> Windows NTFS ~15.6ms tick)
+    # Guarantee the DB mtime advances strictly past any previous write/backup
+    # (deterministic even on coarse Windows NTFS timestamp ticks).
+    if os.path.getmtime(path) <= floor:
+        os.utime(path, (floor + 1.0, floor + 1.0))
 
 
 def _probe(path):
