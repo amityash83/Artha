@@ -693,3 +693,45 @@ def test_calendar_lists_each_card_once(conn):
     assert [e["amount"] for e in events] == [50000, 680000]  # billed, then the next bill (estimate)
     assert events[0]["title"].endswith("bill due") and "estimate" in events[1]["title"]
     assert events[0]["date"] <= events[1]["date"]  # equal when the next statement comes before the next due date
+
+
+def test_card_annual_review_uses_real_spend_transactions_when_present(conn):
+    soon = (date.today() + timedelta(days=60)).isoformat()  # ~84% of card year elapsed
+    lid = card(conn, "Spend-tracked card", annual_fee=5000, reward_points=100,
+               milestone_spend_target=500000, milestone_spend_current=50000, renewal_date=soon)
+    # Manual milestone_spend_current (50k) would be behind pace (Downgrade).
+    # Logging 450k of real non-exempt Spend in the card year puts it on pace (90% >= 84%).
+    conn.execute("""
+        INSERT INTO transactions (source_ref_type, dest_ref_type, dest_ref_id, type, amount, transaction_date, is_balance_exempt)
+        VALUES ('None', 'Liability', ?, 'Spend', 450000, ?, 0)
+    """, (lid, (date.today() - timedelta(days=10)).isoformat()))
+    conn.commit()
+    v, r = verdict(conn, lid)
+    assert r["spend_source"] == "transactions"
+    assert r["real_spend_count"] == 1
+    assert r["real_spend_total"] == 450000.0
+    assert r["milestone_on_pace"] is True
+    assert v == "Close"  # on pace, so no longer Downgrade for missing the waiver milestone
+    assert "logged Spend transaction" in r["caveat"]
+
+
+def test_card_annual_review_excludes_exempt_and_old_spend_transactions(conn):
+    soon = (date.today() + timedelta(days=60)).isoformat()
+    lid = card(conn, "Manual fallback card", annual_fee=5000, reward_points=100,
+               milestone_spend_target=500000, milestone_spend_current=50000, renewal_date=soon)
+    # Balance-exempt adjustment marker and a transaction from over a year before renewal must be ignored.
+    conn.execute("""
+        INSERT INTO transactions (source_ref_type, dest_ref_type, dest_ref_id, type, amount, transaction_date, is_balance_exempt)
+        VALUES ('None', 'Liability', ?, 'Spend', 900000, ?, 1)
+    """, (lid, date.today().isoformat()))
+    conn.execute("""
+        INSERT INTO transactions (source_ref_type, dest_ref_type, dest_ref_id, type, amount, transaction_date, is_balance_exempt)
+        VALUES ('None', 'Liability', ?, 'Spend', 900000, ?, 0)
+    """, (lid, (date.today() - timedelta(days=400)).isoformat()))
+    conn.commit()
+    v, r = verdict(conn, lid)
+    assert r["spend_source"] == "manual"
+    assert r["real_spend_count"] == 0
+    assert r["real_spend_total"] == 0.0
+    assert r["milestone_on_pace"] is False
+    assert v == "Downgrade"

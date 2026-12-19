@@ -223,6 +223,9 @@ export interface CreditCardAnnualReview {
   reward_value: number;
   net_value: number;
   milestone_on_pace: boolean | null;
+  spend_source?: 'transactions' | 'manual';
+  real_spend_total?: number;
+  real_spend_count?: number;
   lounge_utilization: number | null;
   reason: string;
   next_review_date: string | null;

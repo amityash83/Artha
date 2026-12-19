@@ -1,4 +1,4 @@
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 
 from backend.formatting import inr
 from backend.risk import effective_risk, metadata
@@ -490,17 +490,30 @@ def generate_recommendations(conn) -> list:
     return recs
 
 
+def _card_year_real_spend(cursor, liability_id: int, window_start: date, window_end: date) -> tuple:
+    """Returns (total_amount, tx_count) for real (non-exempt) Spend transactions
+    logged against this credit card in [window_start, window_end]."""
+    row = cursor.execute("""
+        SELECT COALESCE(SUM(amount), 0.0) AS total, COUNT(*) AS cnt
+        FROM transactions
+        WHERE type = 'Spend'
+          AND dest_ref_type = 'Liability'
+          AND dest_ref_id = ?
+          AND COALESCE(is_balance_exempt, 0) = 0
+          AND transaction_date >= ?
+          AND transaction_date <= ?
+    """, (liability_id, window_start.isoformat(), window_end.isoformat())).fetchone()
+    return float(row["total"] or 0.0), int(row["cnt"] or 0)
+
+
 def generate_credit_card_annual_reviews(conn, liability_id: int = None) -> list:
     """
     One verdict dict per owned Credit-Card liability (or just the one matching
-    liability_id if given). Reads credit_card_details only — no transactions, no
-    card_variants. A real per-transaction, per-category spend ledger now exists
-    (see compute_real_cycle_spend_total/get_spend_breakdown in main.py), but this
-    generator doesn't incorporate it yet — that's a legitimate follow-up once
-    users have logged enough real spend history to make it meaningful, not a
-    requirement of the ledger itself. Verdict is Keep/Close/Downgrade/Upgrade-
-    Candidate based purely on the aggregate fields already stored on the card;
-    never infers category-level spending behavior beyond what's actually used here.
+    liability_id if given). Uses real (non-exempt) 'Spend' transactions logged
+    during the card year for fee-waiver milestone pace when any exist; falls
+    back to credit_card_details.milestone_spend_current when no real Spend
+    transactions are logged in that window. Reward value uses the card's
+    stored points balance and annual fee.
 
     Deliberately does NOT pick a specific replacement card for Upgrade-Candidate/
     Downgrade verdicts — that requires comparing against Card Library variants,
@@ -530,7 +543,7 @@ def generate_credit_card_annual_reviews(conn, liability_id: int = None) -> list:
         worth_the_fee = net_value >= 0 if fee > 0 else True
 
         target = float(c["milestone_spend_target"] or 0.0)
-        current = float(c["milestone_spend_current"] or 0.0)
+        manual_current = float(c["milestone_spend_current"] or 0.0)
         renewal_str = c["renewal_date"]
         renewal_dt = None
         days_to_renewal = None
@@ -540,6 +553,16 @@ def generate_credit_card_annual_reviews(conn, liability_id: int = None) -> list:
                 days_to_renewal = (renewal_dt - today_dt).days
             except Exception:
                 pass
+
+        # Use the card year ending at the upcoming renewal when known; else trailing 365 days.
+        window_start = (renewal_dt - timedelta(days=365)) if (renewal_dt and days_to_renewal is not None and days_to_renewal > 0) else (today_dt - timedelta(days=365))
+        real_spend_total, real_spend_count = _card_year_real_spend(cursor, c["liability_id"], window_start, today_dt)
+        if real_spend_count > 0:
+            current = real_spend_total
+            spend_source = "transactions"
+        else:
+            current = manual_current
+            spend_source = "manual"
 
         on_pace = None
         if target > 0 and days_to_renewal is not None and days_to_renewal > 0:
@@ -571,6 +594,12 @@ def generate_credit_card_annual_reviews(conn, liability_id: int = None) -> list:
             verdict = "Upgrade-Candidate"
             reason += " Strong yield suggests a higher-tier variant of this card family may unlock even more value — compare in Card Library."
 
+        caveat = (
+            f"Milestone pace uses {real_spend_count} logged Spend transaction{'s' if real_spend_count != 1 else ''} "
+            f"({inr(real_spend_total)}) in the card year; reward value uses the card's points balance and fee."
+            if spend_source == "transactions"
+            else "Based on the card's points balance, fee and the spend figures entered on the card, not on individual transactions."
+        )
         reviews.append({
             "liability_id": c["liability_id"],
             "name": c["name"],
@@ -581,9 +610,12 @@ def generate_credit_card_annual_reviews(conn, liability_id: int = None) -> list:
             "reward_value": round(reward_val, 2),
             "net_value": round(net_value, 2),
             "milestone_on_pace": on_pace,
+            "spend_source": spend_source,
+            "real_spend_total": round(real_spend_total, 2),
+            "real_spend_count": real_spend_count,
             "lounge_utilization": round(lounge_utilization, 2) if lounge_utilization is not None else None,
             "reason": reason,
             "next_review_date": renewal_dt.isoformat() if renewal_dt else None,
-            "caveat": "Based on the card's points balance, fee and the spend figures entered on the card, not on individual transactions.",
+            "caveat": caveat,
         })
     return reviews
