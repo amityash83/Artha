@@ -18,12 +18,17 @@ taken while the app has the database open is always a consistent snapshot.
   is recorded and shown, and the next backup copies whatever the folder is missing. The folder
   is pruned to the same limits as the main one; backups made by hand are kept in both.
 """
+import base64
 import logging
 import os
 import shutil
 import sqlite3
+import tempfile
 from datetime import datetime
 from typing import List, Optional
+
+from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 import backend.db as db
 
@@ -32,6 +37,10 @@ logger = logging.getLogger(__name__)
 AUTO_PREFIX = "auto_"
 PRE_RESTORE_PREFIX = "pre_restore_"
 DEFAULT_KEEP = 10
+ENC_MAGIC = b"ARTHAENC1"
+SALT_LEN = 16
+ENC_SUFFIX = ".enc"
+PASSPHRASE_ENV = "ARTHA_BACKUP_PASSPHRASE"
 
 
 class BackupError(Exception):
@@ -48,7 +57,62 @@ def backup_settings() -> dict:
         "backup_count_limit": int(s.get("backup_count_limit", DEFAULT_KEEP) or DEFAULT_KEEP),
         "custom_backup_dir": s.get("custom_backup_dir", "") or "",
         "mirror_backup_dir": s.get("mirror_backup_dir", "") or "",
+        "mirror_encrypt": bool(s.get("mirror_encrypt", False)),
     }
+
+
+def _derive_key(passphrase: str, salt: bytes) -> bytes:
+    kdf = Scrypt(salt=salt, length=32, n=2**14, r=8, p=1)
+    return base64.urlsafe_b64encode(kdf.derive(passphrase.encode("utf-8")))
+
+
+def _backup_passphrase() -> str:
+    return os.environ.get(PASSPHRASE_ENV, "")
+
+
+def encrypt_backup_file(src_path: str, dest_path: str, passphrase: str) -> None:
+    """Encrypt a SQLite backup file using Scrypt + Fernet (AEAD) with a portable header.
+    Preserves the source file's mtime on the output so retention pruning stays accurate."""
+    if not passphrase:
+        raise BackupError("Backup passphrase cannot be empty.", 422)
+    salt = os.urandom(SALT_LEN)
+    with open(src_path, "rb") as f:
+        plaintext = f.read()
+    token = Fernet(_derive_key(passphrase, salt)).encrypt(plaintext)
+    tmp = dest_path + ".partial"
+    try:
+        with open(tmp, "wb") as f:
+            f.write(ENC_MAGIC + salt + token)
+        st = os.stat(src_path)
+        os.utime(tmp, (st.st_atime, st.st_mtime))
+        os.replace(tmp, dest_path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def decrypt_backup_file(src_path: str, dest_path: str, passphrase: str) -> None:
+    """Decrypt an ARTHAENC1 backup file created by encrypt_backup_file()."""
+    if not passphrase:
+        raise BackupError(f"A passphrase is required to restore an encrypted backup (pass it or set {PASSPHRASE_ENV}).", 422)
+    with open(src_path, "rb") as f:
+        blob = f.read()
+    if not blob.startswith(ENC_MAGIC) or len(blob) <= len(ENC_MAGIC) + SALT_LEN:
+        raise BackupError("File is not a valid Artha encrypted backup.", 422)
+    salt = blob[len(ENC_MAGIC):len(ENC_MAGIC) + SALT_LEN]
+    token = blob[len(ENC_MAGIC) + SALT_LEN:]
+    try:
+        plaintext = Fernet(_derive_key(passphrase, salt)).decrypt(token)
+    except InvalidToken:
+        raise BackupError("Wrong passphrase or corrupted encrypted backup.", 422)
+    tmp = dest_path + ".partial"
+    try:
+        with open(tmp, "wb") as f:
+            f.write(plaintext)
+        os.replace(tmp, dest_path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 def backup_dir() -> str:
@@ -84,9 +148,10 @@ def list_backups() -> List[dict]:
     folder = backup_dir()
     found = []
     for name in os.listdir(folder):
-        if name.endswith(".db"):
+        if name.endswith(".db") or name.endswith(".db" + ENC_SUFFIX):
             st = os.stat(os.path.join(folder, name))
             found.append((st.st_mtime, {"name": name, "size": st.st_size,
+                                        "encrypted": name.endswith(ENC_SUFFIX),
                                         "modified": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")}))
     return [b for _, b in sorted(found, key=lambda t: t[0], reverse=True)]
 
@@ -101,8 +166,11 @@ def _unchanged_since_last_backup(db_path: str) -> bool:
 
 def _prune(prefix: str, keep: int, folder: Optional[str] = None) -> int:
     folder = folder or backup_dir()
-    files = sorted((os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(prefix) and n.endswith(".db")),
-                   key=os.path.getmtime)
+    files = sorted(
+        (os.path.join(folder, n) for n in os.listdir(folder)
+         if n.startswith(prefix) and (n.endswith(".db") or n.endswith(".db" + ENC_SUFFIX))),
+        key=os.path.getmtime,
+    )
     removed = 0
     while len(files) > keep:
         try:
@@ -155,8 +223,14 @@ def check_mirror_folder(folder: str) -> Optional[str]:
 
 def mirror_status() -> dict:
     s = db.load_settings()
-    return {"folder": s.get("mirror_backup_dir", "") or "", "last_copied_at": s.get("mirror_last_copied_at"),
-            "last_error": s.get("mirror_last_error"), "last_error_at": s.get("mirror_last_error_at")}
+    return {
+        "folder": s.get("mirror_backup_dir", "") or "",
+        "encrypted": bool(s.get("mirror_encrypt", False)),
+        "passphrase_configured": bool(_backup_passphrase()),
+        "last_copied_at": s.get("mirror_last_copied_at"),
+        "last_error": s.get("mirror_last_error"),
+        "last_error_at": s.get("mirror_last_error_at"),
+    }
 
 
 def _record(**fields) -> None:
@@ -166,35 +240,51 @@ def _record(**fields) -> None:
 
 
 def mirror_backups() -> Optional[dict]:
-    """Copy the backups the second folder is missing there, then prune it. Returns None when no
-    second folder is set; otherwise {"status": "success"|"error", ...}. Never raises."""
-    folder = backup_settings()["mirror_backup_dir"]
+    """Copy the backups the second folder is missing there, then prune it. When
+    mirror_encrypt is enabled, copies are encrypted with ARTHA_BACKUP_PASSPHRASE
+    as <name>.enc and never written in plaintext if the passphrase is missing.
+    Returns None when no second folder is set; otherwise {"status": "success"|"error", ...}.
+    Never raises."""
+    settings = backup_settings()
+    folder = settings["mirror_backup_dir"]
     if not folder:
         return None
+    encrypt = settings["mirror_encrypt"]
+    passphrase = _backup_passphrase() if encrypt else ""
     problem = check_mirror_folder(folder)
+    if problem is None and encrypt and not passphrase:
+        problem = f"Encrypted mirror is enabled, but {PASSPHRASE_ENV} is not set. Nothing was copied."
     copied = []
     if problem is None:
         try:
-            keep = backup_settings()["backup_count_limit"]
+            keep = settings["backup_count_limit"]
             # Prune here first, so a lowered limit doesn't copy what the second folder is about to drop.
             _prune(AUTO_PREFIX, keep)
             _prune(PRE_RESTORE_PREFIX, keep)
             have = set(os.listdir(folder))
             source = backup_dir()
             for b in reversed(list_backups()):  # oldest first, so the newest lands last
-                if b["name"] not in have:
-                    tmp = os.path.join(folder, b["name"] + ".partial")
-                    try:
-                        shutil.copy2(os.path.join(source, b["name"]), tmp)  # keeps the time, which pruning goes by
-                        os.replace(tmp, os.path.join(folder, b["name"]))
-                    finally:
-                        if os.path.exists(tmp):
-                            os.remove(tmp)
-                    copied.append(b["name"])
+                if b["encrypted"]:
+                    continue
+                target_name = b["name"] + ENC_SUFFIX if encrypt else b["name"]
+                if target_name not in have:
+                    src_file = os.path.join(source, b["name"])
+                    dest_file = os.path.join(folder, target_name)
+                    if encrypt:
+                        encrypt_backup_file(src_file, dest_file, passphrase)
+                    else:
+                        tmp = dest_file + ".partial"
+                        try:
+                            shutil.copy2(src_file, tmp)  # keeps the time, which pruning goes by
+                            os.replace(tmp, dest_file)
+                        finally:
+                            if os.path.exists(tmp):
+                                os.remove(tmp)
+                    copied.append(target_name)
             _prune(AUTO_PREFIX, keep, folder)
             _prune(PRE_RESTORE_PREFIX, keep, folder)
-        except OSError as e:
-            problem = f"Copying to {folder} failed: {e.strerror or e}"
+        except (OSError, BackupError) as e:
+            problem = f"Copying to {folder} failed: {getattr(e, 'strerror', None) or e}"
     now = datetime.now().isoformat(timespec="seconds")
     if problem:
         _record(mirror_last_error=problem, mirror_last_error_at=now)
@@ -203,14 +293,20 @@ def mirror_backups() -> Optional[dict]:
     return {"status": "success", "folder": folder, "copied": copied}
 
 
-def set_mirror_folder(folder: str) -> dict:
-    """Set (or, with "", clear) the second folder, copying the existing backups there now."""
-    folder = (folder or "").strip()
-    if folder:
-        problem = check_mirror_folder(folder)
-        if problem:
-            raise BackupError(problem, 422)
-    _record(mirror_backup_dir=folder, mirror_last_copied_at=None, mirror_last_error=None, mirror_last_error_at=None)
+def set_mirror_folder(folder: Optional[str] = None, encrypt: Optional[bool] = None) -> dict:
+    """Set (or, with "", clear) the second folder and/or toggle encryption, copying now."""
+    updates = {}
+    if folder is not None:
+        folder = folder.strip()
+        if folder:
+            problem = check_mirror_folder(folder)
+            if problem:
+                raise BackupError(problem, 422)
+        updates["mirror_backup_dir"] = folder
+    if encrypt is not None:
+        updates["mirror_encrypt"] = bool(encrypt)
+    updates.update(mirror_last_copied_at=None, mirror_last_error=None, mirror_last_error_at=None)
+    _record(**updates)
     result = mirror_backups()
     return {**mirror_status(), "copied": (result or {}).get("copied", [])}
 
@@ -231,7 +327,7 @@ def auto_backup(trigger: str) -> dict:
 
 
 def _resolve(name: str) -> str:
-    if not name or os.path.basename(name) != name or not name.endswith(".db"):
+    if not name or os.path.basename(name) != name or not (name.endswith(".db") or name.endswith(".db" + ENC_SUFFIX)):
         raise BackupError("Invalid backup name")
     path = os.path.join(backup_dir(), name)
     if not os.path.isfile(path):
@@ -239,29 +335,41 @@ def _resolve(name: str) -> str:
     return path
 
 
-def restore_backup(name: str) -> dict:
+def restore_backup(name: str, passphrase: Optional[str] = None) -> dict:
     path = _resolve(name)
+    tmp_decrypted = None
     try:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        if name.endswith(ENC_SUFFIX):
+            fd, tmp_decrypted = tempfile.mkstemp(suffix=".db", prefix="artha_restore_")
+            os.close(fd)
+            decrypt_backup_file(path, tmp_decrypted, passphrase or _backup_passphrase())
+            db_source = tmp_decrypted
+        else:
+            db_source = path
         try:
-            ok = conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        finally:
-            conn.close()
-    except sqlite3.DatabaseError:
-        ok, tables = False, set()
-    if not ok:
-        raise BackupError(f"{name} is not an intact SQLite database; nothing was changed.", 422)
-    if not {"accounts", "transactions"} <= tables:
-        raise BackupError(f"{name} doesn't look like an Artha database; nothing was changed.", 422)
-    safety = create_backup("pre_restore") if os.path.exists(db.get_db_path()) else None
-    saved = f" Your previous data is saved as {safety['name']}." if safety else ""
-    try:
-        _backup_into(path, db.get_db_path())
-    except sqlite3.OperationalError as e:
-        raise BackupError(f"The database is busy ({e}); try again in a moment. Nothing was changed.", 409)
-    try:
-        db.init_db()  # an older backup may predate schema changes
-    except Exception as e:
-        raise BackupError(f"Restored {name}, but updating it to the current schema failed: {e}.{saved}", 500)
-    return {"status": "success", "restored": name, "previous_saved_as": safety["name"] if safety else None}
+            conn = sqlite3.connect(f"file:{db_source}?mode=ro", uri=True)
+            try:
+                ok = conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+                tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            finally:
+                conn.close()
+        except sqlite3.DatabaseError:
+            ok, tables = False, set()
+        if not ok:
+            raise BackupError(f"{name} is not an intact SQLite database; nothing was changed.", 422)
+        if not {"accounts", "transactions"} <= tables:
+            raise BackupError(f"{name} doesn't look like an Artha database; nothing was changed.", 422)
+        safety = create_backup("pre_restore") if os.path.exists(db.get_db_path()) else None
+        saved = f" Your previous data is saved as {safety['name']}." if safety else ""
+        try:
+            _backup_into(db_source, db.get_db_path())
+        except sqlite3.OperationalError as e:
+            raise BackupError(f"The database is busy ({e}); try again in a moment. Nothing was changed.", 409)
+        try:
+            db.init_db()  # an older backup may predate schema changes
+        except Exception as e:
+            raise BackupError(f"Restored {name}, but updating it to the current schema failed: {e}.{saved}", 500)
+        return {"status": "success", "restored": name, "previous_saved_as": safety["name"] if safety else None}
+    finally:
+        if tmp_decrypted and os.path.exists(tmp_decrypted):
+            os.remove(tmp_decrypted)

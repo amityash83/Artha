@@ -101,7 +101,14 @@ function whenOf(iso: string): string {
   return `${d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}, ${time}`;
 }
 
-interface MirrorStatus { folder: string; last_copied_at?: string | null; last_error?: string | null; last_error_at?: string | null }
+interface MirrorStatus {
+  folder: string;
+  encrypted?: boolean;
+  passphrase_configured?: boolean;
+  last_copied_at?: string | null;
+  last_error?: string | null;
+  last_error_at?: string | null;
+}
 
 /**
  * The second copy: every backup is also copied to a folder off this machine (a cloud-synced
@@ -120,6 +127,19 @@ const SecondCopyGroup: React.FC<{ mirror: MirrorStatus | undefined; onChanged: (
       setError(null);
       setDraft('');
       showToast?.(folder ? `Backups will also be copied to ${splitPath(folder.replace(/[\\/]+$/, '')).name}${out.copied.length ? ` (${out.copied.length} copied now)` : ''}` : 'Stopped copying backups elsewhere', 'success');
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const toggleEncrypt = async (encrypt: boolean) => {
+    setBusy(true);
+    try {
+      await api<MirrorStatus & { copied: string[] }>('/api/settings/backup-mirror', { method: 'POST', body: JSON.stringify({ encrypt }) });
+      setError(null);
+      showToast?.(encrypt ? 'Mirrored backups will be encrypted as .db.enc' : 'Mirrored backup encryption turned off', 'success');
       onChanged();
     } catch (e) {
       setError((e as Error).message);
@@ -160,6 +180,14 @@ const SecondCopyGroup: React.FC<{ mirror: MirrorStatus | undefined; onChanged: (
             <ConfirmAction label="Stop" confirmLabel="Stop copying" question="Stop copying backups to this folder? Copies already there are kept." onConfirm={() => setFolder('')} />
           </Row>
           {failing && <Row label={<span className="settings-note">Backups still go to the usual folder. Whatever this folder is missing is copied the next time it's available.</span>} />}
+          <Row label="Encrypt mirrored copies"
+            description={mirror?.encrypted
+              ? mirror.passphrase_configured
+                ? 'Encrypted as .db.enc using ARTHA_BACKUP_PASSPHRASE before copying.'
+                : 'Set ARTHA_BACKUP_PASSPHRASE in your environment or .env; nothing is copied in plaintext.'
+              : 'Off by default. Turn on and set ARTHA_BACKUP_PASSPHRASE to encrypt copies before sending them to cloud storage.'}>
+            <Switch label="Encrypt mirrored copies" checked={!!mirror?.encrypted} disabled={busy} onChange={(v) => void toggleEncrypt(v)} />
+          </Row>
         </>
       ) : (
         <Row label="Copy every backup to" description={desktop ? 'Older automatic copies there are deleted just like here; ones you make yourself are kept.' : 'The full path of a folder the Artha server can write to.'}>
@@ -239,7 +267,7 @@ export const BackupsSection: React.FC<SectionProps> = ({ onRefresh, showToast })
             <AmountInput id="bk-keep" label="Automatic backups to keep" value={prefs.keep} width={60} onChange={(v) => change({ keep: Math.max(1, Math.round(v)) })} />
           </Row>
           <Row label="Backup folder" htmlFor="bk-folder"
-            description={prefs.folder ? 'Used when the folder exists; otherwise backups go next to the database.' : 'Leave empty to keep backups next to the database.'}>
+            description={prefs.folder ? 'Where backups are saved. Fails with an error if the folder is unreachable.' : 'Leave empty to keep backups next to the database.'}>
             <input id="bk-folder" className="settings-input" style={{ width: '240px' }} placeholder="Default (next to the database)"
               value={prefs.folder} onChange={(e) => change({ folder: e.target.value })} />
           </Row>

@@ -4157,8 +4157,8 @@ def create_backup():
     return {"status": "success", **made}
 
 @app.post("/api/backup/restore")
-def restore_backup(backup_name: str = Form(...)):
-    return _backup_call(backups.restore_backup, backup_name)
+def restore_backup(backup_name: str = Form(...), passphrase: str = Form(default="")):
+    return _backup_call(backups.restore_backup, backup_name, passphrase or None)
 
 @app.get("/api/backup/list")
 def list_backups():
@@ -4176,12 +4176,13 @@ def list_backup_details():
         raise HTTPException(status_code=500, detail=str(e))
 
 class BackupMirrorRequest(BaseModel):
-    folder: str = ""
+    folder: Optional[str] = None
+    encrypt: Optional[bool] = None
 
 @app.post("/api/settings/backup-mirror")
 def set_backup_mirror(req: BackupMirrorRequest):
     # A second folder off this machine (cloud-synced folder, external disk); "" turns it off.
-    return _backup_call(backups.set_mirror_folder, req.folder)
+    return _backup_call(backups.set_mirror_folder, req.folder, req.encrypt)
 
 @app.post("/api/backup/mirror")
 def run_backup_mirror():
