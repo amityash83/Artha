@@ -1,7 +1,7 @@
 // Loads the optional repo-root .env (see .env.example) into process.env, without
 // overriding variables that are already set. One place to configure local ports for
 // every dev entry point: scripts/backend.mjs, frontend/vite.config.mts, electron/main.js
-// (dev only) and start.sh (which sources the same file). Deliberately tiny: KEY=VALUE
+// (dev only) and the artha CLI (./artha, .\artha.ps1). Deliberately tiny: KEY=VALUE
 // lines, # comments, optional quotes; no dependency on dotenv.
 const fs = require('fs');
 const path = require('path');

@@ -56,8 +56,13 @@ export const CashFlowPlanning: React.FC<CashFlowPlanningProps> = ({ data, onRefr
   const { cash_flows = [], liabilities, assets, goals, accounts, income = [], expenses = [] } = data;
   const [view, setView] = useState<View>('latest');
 
-  const savingsRule = data.rules?.find((r: any) => r.rule_key === 'target_savings_rate');
-  const targetRate = savingsRule && savingsRule.is_enabled === 1 ? savingsRule.value : 35.0;
+  const ruleValue = (key: string, fallback: number) => {
+    const rule = data.rules?.find((r: any) => r.rule_key === key);
+    return rule && rule.is_enabled === 1 ? rule.value : fallback;
+  };
+  const targetRate = ruleValue('target_savings_rate', 35.0);
+  const debtBurdenHealthy = ruleValue('debt_burden_healthy_threshold', 35.0);
+  const debtBurdenCritical = ruleValue('debt_burden_critical_threshold', 50.0);
   const cash = accounts.reduce((s, a) => s + (a.current_balance || 0), 0);
 
   const latest = cash_flows[0] ?? null;
@@ -265,7 +270,7 @@ export const CashFlowPlanning: React.FC<CashFlowPlanningProps> = ({ data, onRefr
             </div>
             <ul className="db-facts">
               <li>Of {formatINR(inflow)} that came in, you kept <strong>{formatINR(leftOver(latest) + latest.investments)}</strong>: {formatINR(latest.investments)} invested and {formatINR(Math.max(leftOver(latest), 0))} left over.</li>
-              {latest.emi > 0 && <li>EMIs take <strong>{emiShare.toFixed(0)}%</strong> of your income{emiShare > 40 ? ', which is heavy: over 40% leaves little room.' : emiShare > 30 ? ', manageable but worth watching.' : ', a comfortable level.'}</li>}
+              {latest.emi > 0 && <li>EMIs take <strong>{emiShare.toFixed(0)}%</strong> of your income{emiShare > debtBurdenCritical ? `, which is heavy: over ${debtBurdenCritical}% leaves little room.` : emiShare > debtBurdenHealthy ? ', manageable but worth watching.' : ', a comfortable level.'}</li>}
               {monthlyOutgo > 0 && <li>Cash in your accounts would cover about <strong>{months < 1 ? 'under a month' : `${months.toFixed(1).replace(/\.0$/, '')} months`}</strong> of spending and EMIs.</li>}
             </ul>
           </section>

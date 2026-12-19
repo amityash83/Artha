@@ -267,8 +267,9 @@ def _decide_goal_funding_violations(violations: list) -> list:
 def _recommend_one_goal_funding_violation(v: dict) -> dict:
     return {
         "category": "Goal Funding",
-        "title": f"Funding Rule Violated: {v['goal_name']}",
-        "message": f"'{v['goal_name']}' excludes funding from {v['category_name']}, but is currently linked to '{v['asset_name']}' ({v['category_name']}). Reassign this holding or remove the funding constraint.",
+        "title": f"{v['goal_name']} uses a kind of asset it shouldn't",
+        "message": f"{v['goal_name']} is set never to use {v['category_name']}, but {v['asset_name']} ({v['category_name']}) counts towards it. "
+                   f"Change the goal's restrictions, or the holding's \"Counts towards goal\".",
         "status": "warning",
         "action_type": "info",
         "suggested_amount": 0.0,

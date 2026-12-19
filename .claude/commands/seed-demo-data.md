@@ -6,7 +6,7 @@ allowed-tools: Bash(curl:*), Bash(lsof:*)
 ## Context
 
 - This command writes real rows into whatever database the target backend is currently pointed at. **Never run this against a backend serving the user's real `~/.financeos/settings.json`-resolved database** — only against a disposable/scratch DB the user has explicitly confirmed is safe to write into (check `active_db_path` in `~/.financeos/settings.json` and ask first if unsure).
-- Target backend URL defaults to `http://127.0.0.1:8010` (this repo's `artha.sh` default) — ask the user if a different port is in use.
+- Target backend URL defaults to `http://127.0.0.1:8010` (this repo's `./artha` default) — ask the user if a different port is in use.
 
 ## Your task
 

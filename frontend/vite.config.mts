@@ -3,8 +3,8 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 // ARTHA_BACKEND_PORT/ARTHA_FRONTEND_PORT let a local dev setup avoid colliding with
-// another project's server on the same default ports (see CLAUDE.md, start.sh). They
-// can be set in the repo-root .env, shared with the backend, Electron and start.sh.
+// another project's server on the same default ports (see CLAUDE.md, ./artha). They
+// can be set in the repo-root .env, shared with the backend, Electron and ./artha.
 const require = createRequire(import.meta.url);
 // Dev ports come from scripts/load-env.cjs (shared with the CLI, backend and Electron).
 let devPorts = { backend: process.env.ARTHA_BACKEND_PORT || '8010', frontend: process.env.ARTHA_FRONTEND_PORT || '5183' };
@@ -20,7 +20,7 @@ try {
 const DESKTOP_BACKEND_PORT = '8000';
 
 export default defineConfig(({ command }) => {
-  // Dev server: follow ARTHA_BACKEND_PORT (start.sh / .env). Production build: the
+  // Dev server: follow ARTHA_BACKEND_PORT (./artha / .env). Production build: the
   // desktop default, unless VITE_API_BASE_URL is set explicitly (the Docker/web build).
   const backendPort = command === 'serve' ? devPorts.backend : DESKTOP_BACKEND_PORT;
   return {

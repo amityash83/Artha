@@ -53,9 +53,9 @@ _dotenv_loaded = False
 def _load_dotenv_defaults():
     # A repo-root .env is one of several places FINANCE_DB_DIR (and the
     # ARTHA_*_PORT/ARTHA_ALLOWED_ORIGINS vars electron/main.js, vite.config.mts,
-    # artha.ps1, and artha.sh all also read) can be set — see .env.example.
+    # artha.ps1, and ./artha all also read) can be set — see .env.example.
     # Deliberately setdefault-only: a value already exported in the process
-    # environment (e.g. by Electron, artha.ps1/artha.sh, or Docker Compose)
+    # environment (e.g. by Electron, artha.ps1/./artha, or Docker Compose)
     # always wins over the file. Guarded to run at most once per process, and
     # called lazily from get_default_db_dir() rather than at module import
     # time, for the same reason init_db()/setup_logging() aren't called at
@@ -152,12 +152,12 @@ def _ensure_transaction_columns(cursor):
         tx_cols_precheck = [col['name'] for col in cursor.fetchall()]
         if tx_cols_precheck and 'category_id' not in tx_cols_precheck:
             cursor.execute("ALTER TABLE transactions ADD COLUMN category_id INTEGER REFERENCES categories(id)")
-            print("[Migration] Added category_id column to transactions.")
+            logger.info("[Migration] Added category_id column to transactions.")
         if tx_cols_precheck and 'is_balance_exempt' not in tx_cols_precheck:
             cursor.execute("ALTER TABLE transactions ADD COLUMN is_balance_exempt INTEGER NOT NULL DEFAULT 0")
-            print("[Migration] Added is_balance_exempt column to transactions.")
+            logger.info("[Migration] Added is_balance_exempt column to transactions.")
     except Exception as e:
-        print("[Migration Warning] transactions category_id/is_balance_exempt column migration error:", e)
+        logger.warning(f"[Migration Warning] transactions category_id/is_balance_exempt column migration error: {e}")
 
 def init_db():
     db_path = get_db_path()
@@ -1228,7 +1228,7 @@ def init_db():
         cursor.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='transactions'")
         tx_sql_row = cursor.fetchone()
         if tx_sql_row and "'Interest'" not in tx_sql_row['sql']:
-            print("[Migration] Expanding transactions.type CHECK for Interest/Fee...")
+            logger.info("[Migration] Expanding transactions.type CHECK for Interest/Fee...")
             cursor.execute("DROP TABLE IF EXISTS transactions_checkfix3")  # incomplete copy from a failed run
             cursor.execute("""
             CREATE TABLE transactions_checkfix3 (
@@ -1254,9 +1254,9 @@ def init_db():
             """)
             cursor.execute("DROP TABLE transactions")
             cursor.execute("ALTER TABLE transactions_checkfix3 RENAME TO transactions")
-            print("[Migration] transactions Interest/Fee CHECK expansion complete.")
+            logger.info("[Migration] transactions Interest/Fee CHECK expansion complete.")
     except Exception as e:
-        print("[Migration Warning] transactions Interest/Fee CHECK expansion failed:", e)
+        logger.warning(f"[Migration Warning] transactions Interest/Fee CHECK expansion failed: {e}")
 
     cursor.execute("PRAGMA foreign_keys = ON")
 
@@ -2514,9 +2514,9 @@ def init_db():
             cols = [r['name'] for r in cursor.execute(f"PRAGMA table_info('{table}')").fetchall()]
             if 'owner_id' not in cols:
                 cursor.execute(f"ALTER TABLE {table} ADD COLUMN owner_id INTEGER REFERENCES people(id)")
-                print(f"[Migration] Added owner_id to {table}.")
+                logger.info(f"[Migration] Added owner_id to {table}.")
         except Exception as e:
-            print(f"[Migration ERROR] Could not add owner_id to {table}; per-person income/expense features will fail:", e)
+            logger.error(f"[Migration ERROR] Could not add owner_id to {table}; per-person income/expense features will fail: {e}")
     try:
         primary = cursor.execute(
             "SELECT id FROM people ORDER BY CASE role WHEN 'Primary Owner' THEN 0 ELSE 1 END, id LIMIT 1").fetchone()
@@ -2530,7 +2530,7 @@ def init_db():
         cursor.execute("UPDATE categories SET fields_definition = ? WHERE entity_type = 'Asset' AND name = 'EPF' "
                        "AND (fields_definition IS NULL OR fields_definition = '')", (json.dumps(EPF_FIELDS_DEFINITION),))
     except Exception as e:
-        print("[Migration Warning] income/expenses owner migration error:", e)
+        logger.warning(f"[Migration Warning] income/expenses owner migration error: {e}")
 
     # Liability owners: the loan forms used to send a free-text "owner" (stored in
     # metadata_json) while liabilities.owner_id silently defaulted to 1. Where that text
@@ -2554,9 +2554,9 @@ def init_db():
             cursor.execute("UPDATE liabilities SET owner_id = ?, metadata_json = ? WHERE id = ?", (person, json.dumps(meta), row['id']))
             moved += 1
         if moved:
-            print(f"[Migration] Set the owner of {moved} liabilit{'y' if moved == 1 else 'ies'} from the old free-text owner field.")
+            logger.info(f"[Migration] Set the owner of {moved} liabilit{'y' if moved == 1 else 'ies'} from the old free-text owner field.")
     except Exception as e:
-        print("[Migration Warning] liability owner migration error:", e)
+        logger.warning(f"[Migration Warning] liability owner migration error: {e}")
 
     conn.commit()
     conn.close()

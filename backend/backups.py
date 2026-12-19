@@ -18,6 +18,7 @@ taken while the app has the database open is always a consistent snapshot.
   is recorded and shown, and the next backup copies whatever the folder is missing. The folder
   is pruned to the same limits as the main one; backups made by hand are kept in both.
 """
+import logging
 import os
 import shutil
 import sqlite3
@@ -25,6 +26,8 @@ from datetime import datetime
 from typing import List, Optional
 
 import backend.db as db
+
+logger = logging.getLogger(__name__)
 
 AUTO_PREFIX = "auto_"
 PRE_RESTORE_PREFIX = "pre_restore_"
@@ -49,10 +52,7 @@ def backup_settings() -> dict:
 
 
 def backup_dir() -> str:
-    custom = backup_settings()["custom_backup_dir"]
-    path = custom if custom and os.path.isdir(custom) else os.path.join(db.get_db_dir(), "backups")
-    os.makedirs(path, exist_ok=True)
-    return path
+    return db.get_backups_dir()
 
 
 def _backup_into(src_path: str, dest_path: str) -> None:
@@ -109,7 +109,7 @@ def _prune(prefix: str, keep: int, folder: Optional[str] = None) -> int:
             os.remove(files.pop(0))
             removed += 1
         except OSError as e:
-            print("Failed to delete old backup:", e)
+            logger.error(f"Failed to delete old backup: {e}")
     return removed
 
 

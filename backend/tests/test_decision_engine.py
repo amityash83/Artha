@@ -287,7 +287,7 @@ def test_goal_funding_violation_flagged(test_db_path):
 
     violation_recs = [r for r in recs if r["category"] == "Goal Funding"]
     assert len(violation_recs) == 1
-    assert violation_recs[0]["title"] == "Funding Rule Violated: Villa Corpus"
+    assert violation_recs[0]["title"] == "Villa Corpus uses a kind of asset it shouldn't"
     assert violation_recs[0]["status"] == "warning"
     assert violation_recs[0]["rule_key"] is None
 

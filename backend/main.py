@@ -34,7 +34,7 @@ import backend.tax.prefill as tax_prefill_mod
 import backend.tax.payslip_pdf as tax_payslip_pdf_mod
 import backend.tax.advance_tax as tax_advance_mod
 import backend.tax.harvesting as tax_harvesting_mod
-from backend.decision_engine import generate_recommendations, generate_credit_card_annual_reviews
+from backend.decision_engine import generate_recommendations, generate_credit_card_annual_reviews, get_rules, resolve_policy_value
 from backend.logging_config import setup_logging
 
 logger = logging.getLogger(__name__)
@@ -82,7 +82,7 @@ def _parse_allowed_origins() -> list:
     # only) — never silently falls back to "*". Derived from ARTHA_FRONTEND_PORT
     # (same env var electron/main.js and vite.config.mts already read, default
     # 5173) so this stays correct for any dev setup that overrides the frontend
-    # port — e.g. artha.sh's 5183 default — without also having to set
+    # port — e.g. ./artha's 5183 default — without also having to set
     # ARTHA_ALLOWED_ORIGINS by hand. Docker/web deployments that need a
     # different browser-facing origin (a real hostname, HTTPS, etc.) must still
     # set ARTHA_ALLOWED_ORIGINS explicitly. Packaged Electron loads the
@@ -269,7 +269,7 @@ def get_init_data():
         conn.commit()  # postings, and possibly a stamped auto_emi_since or new current terms
     except Exception as e:
         conn.rollback()
-        print("[Auto EMI] Posting skipped:", e)
+        logger.warning(f"[Auto EMI] Posting skipped: {e}")
     try:
         # Accounts (derived balances computed on the fly)
         cursor.execute("""
@@ -2676,7 +2676,7 @@ def _tax_calendar_events(today, horizon) -> list:
                 rules, _meta = tax_store.resolve(conn, fy, None, None)
                 sched = tax_advance_mod.advance_tax_schedule(content.get("inputs") or {}, rules, today=today)
             except Exception as e:  # a plan that no longer computes shouldn't break the calendar
-                print(f"[Calendar] Skipped tax plan {row['slot']}: {e}")
+                logger.warning(f"[Calendar] Skipped tax plan {row['slot']}: {e}")
                 continue
             for inst in sched.get("instalments", []):
                 due = date.fromisoformat(inst["due_date"])
@@ -4163,11 +4163,17 @@ def restore_backup(backup_name: str = Form(...)):
 @app.get("/api/backup/list")
 def list_backups():
     # Names only, newest first (Settings.tsx); details at /api/backup/details.
-    return [b["name"] for b in backups.list_backups()]
+    try:
+        return [b["name"] for b in backups.list_backups()]
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/backup/details")
 def list_backup_details():
-    return {"folder": backups.backup_dir(), "backups": backups.list_backups(), "mirror": backups.mirror_status()}
+    try:
+        return {"folder": backups.backup_dir(), "backups": backups.list_backups(), "mirror": backups.mirror_status()}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 class BackupMirrorRequest(BaseModel):
     folder: str = ""
@@ -4923,9 +4929,10 @@ def simulate_cash_flow(req: CashFlowSimulationRequest):
         # rather than this endpoint's own previously-hardcoded (and
         # inconsistent) 40%/20%/70% copies — see the comment on
         # windfall_prepayment_allocation_pct in db.py's default_rules.
-        debt_burden_critical = get_tax_rule_value(cursor, "debt_burden_critical_threshold", 50.0)
-        target_savings_rate = get_tax_rule_value(cursor, "target_savings_rate", 35.0)
-        windfall_prepayment_pct = get_tax_rule_value(cursor, "windfall_prepayment_allocation_pct", 70.0)
+        rules = get_rules(cursor)
+        debt_burden_critical = resolve_policy_value(rules, "debt_burden_critical_threshold", 50.0)
+        target_savings_rate = resolve_policy_value(rules, "target_savings_rate", 35.0)
+        windfall_prepayment_pct = resolve_policy_value(rules, "windfall_prepayment_allocation_pct", 70.0)
 
         # 1. Current State Calculations
         curr_income = req.net_salary + req.other_income

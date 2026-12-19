@@ -129,7 +129,7 @@ split"). See `16-Session-Log.md` for narrative detail.
 - Cross-platform desktop packaging (Linux, macOS native binary) — see
   `Artha.md`'s long-term vision; today only Windows portable exe +
   Docker/web exist, with a macOS/Linux dev convenience script
-  (`artha.sh`, mirroring Windows' `artha.ps1` dispatcher shape) that bypasses
+  (`./artha`, mirroring Windows' `artha.ps1` dispatcher shape) that bypasses
   `npm start`'s Windows-only backend spawn path for local development only,
   not packaging. **Done** — macOS (dmg/zip, unsigned) and Linux (AppImage)
   added via electron-builder, plus a 3-OS CI matrix

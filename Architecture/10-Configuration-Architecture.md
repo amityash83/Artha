@@ -40,7 +40,7 @@ Three distinct configuration surfaces exist, and they're easy to conflate:
    "App-data folder layout"). Loaded independently, `setdefault`-only (an
    already-exported env var always wins), by `backend/db.py`'s
    `_load_dotenv_defaults()`, `electron/main.js`, `artha.ps1`, and
-   `artha.sh` — Docker Compose loads it natively, no code needed there.
+   `./artha` — Docker Compose loads it natively, no code needed there.
    `FINANCE_DB_DIR` from `.env` is only ever consulted as a *fallback* below
    `settings.json`'s `active_db_path` — once Switch Database has been used
    once, surface #2 wins from then on regardless of `.env`.
