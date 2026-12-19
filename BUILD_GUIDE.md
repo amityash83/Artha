@@ -8,7 +8,7 @@ This guide outlines step-by-step instructions to set up, run, and compile the **
 
 Before running or building the app, make sure you have the following three programs installed:
 
-1. **Node.js (LTS Version 20+)**
+1. **Node.js (LTS Version 22.12+)** (Electron 44 and the build tooling require it)
    - Download the installer from: [nodejs.org](https://nodejs.org/)
    - Run the installer and accept defaults. Confirm installation by running `node -v` in PowerShell.
 2. **Python (Version 3.12)**
@@ -71,12 +71,14 @@ If you want to run and test changes interactively:
 1. Open PowerShell in `D:\AI\Antigravity`.
 2. Run the start script:
    ```powershell
-   npm start
+   .\artha.ps1 start
    ```
    **What this does under the hood:**
-   - Starts Vite to compile and hot-reload React assets on `http://localhost:5173`.
-   - Boots the Python FastAPI server in reload mode on `http://127.0.0.1:8000`.
-   - Spawns the Electron browser shell window.
+   - Boots the Python FastAPI server on `http://127.0.0.1:8010`.
+   - Starts Vite to compile and hot-reload React assets on `http://localhost:5183`.
+   - Opens the Electron desktop window.
+   - `.\artha.ps1 status` shows what's running, the URLs, database and logs; `.\artha.ps1 stop` stops it all.
+     The same commands work on macOS/Linux as `./artha …`.
 3. The active database location is resolved dynamically. By default, the app initializes the database file at `D:\AI\Antigravity\data\finance.db`, but you can customize or open separate files at runtime inside the "Integrations & Backups" tab.
 
 ---
@@ -86,13 +88,13 @@ If you want to run and test changes interactively:
 If you want to compile and package everything into a single standalone `.exe` installer:
 
 ### Step 6.1: Build the React Frontend
-This compiles TypeScript files and bundles React assets into static files inside the `dist/` directory:
+This compiles TypeScript files and bundles React assets into static files inside the `frontend/dist/` directory:
 ```powershell
 npm run build:frontend
 ```
 
 ### Step 6.2: Compile the Python Backend
-This uses PyInstaller to compile the FastAPI server (starting from the root-level runner `run.py`) and packages it into a folder containing `main.exe` and its library dependencies under `backend/dist/main/`:
+This uses PyInstaller to compile the FastAPI server (starting from the runner `backend/run.py`) and packages it into a folder containing `main.exe` and its library dependencies under `backend/dist/main/`:
 ```powershell
 npm run build:backend
 ```
@@ -103,9 +105,9 @@ backend\dist\main\main.exe
 *(If it starts up and prints "INFO: Started server process", close it using `Ctrl+C`).*
 
 ### Step 6.3: Package with Electron-Builder
-This bundles the Electron shell, the static React folder (`dist/`), and copies the PyInstaller folder (`backend/dist/main`) into the Electron resources folder, compressing everything into a single Windows portable file:
+This bundles the Electron shell, the static React folder (`frontend/dist/`, copied to `electron/web/`), and copies the PyInstaller folder (`backend/dist/main`) into the Electron resources folder, compressing everything into a single Windows portable file:
 ```powershell
-npx electron-builder --win portable
+npm run package:win -w electron
 ```
 
 ---

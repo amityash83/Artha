@@ -42,6 +42,10 @@ Two tiers of extensibility apply:
 
 EPF, PPF, NPS, Gold, Fixed Deposit, and Bond do **not** get a satellite table or lot tracking — they are plain `assets` rows with category-specific `fields_definition` fields folded into `metadata_json`, and their `quantity`/`cost_price` are entered directly rather than derived.
 
+**Mutual funds** carry a **fund type** (`fund_type` in `metadata_json`: Equity, Hybrid, Debt, Liquid, Other). It sets the fund's risk (`backend/risk.py`; the form also writes the matching `risk_level` and hides the separate risk field) and its tax treatment: capital-gains harvesting (`tax/harvesting.py`) leaves Debt, Liquid and Other funds out of the 112A suggestions, while funds without a type are still treated as equity-oriented with a note asking for the type. Stock/Mutual Fund XIRR is left unset when the lots record no cost (such as the auto-migrated 1-unit, ₹0 opening lot), and the list then asks for purchase lots instead of showing a meaningless return.
+
+**EPF** is one asset per PF member account: each employer gets its own member ID under the one UAN, so the current and a previous (not yet merged) employer are separate rows. Its `fields_definition` (`EPF_FIELDS_DEFINITION` in `db.py`, backfilled into older databases) holds employer, UAN, member ID, an account status (`Active` / `Unmerged` / `Transferred`), the passbook's employee, employer and pension (EPS) shares, and the date they were read. The form sets `current_value` to employee + employer shares on save, so net worth uses the EPF balance; the EPS share is shown but never counted, being a pension entitlement rather than a withdrawable balance. A `Transferred` account is set to nil and `Closed`, since its money now sits in the current account. Artha keeps balances from the EPFO passbook, not a copy of its monthly ledger.
+
 Cross-domain links: an asset can be tied to one or more `goals` via `goal_holdings` (with an `allocation_weight`), and to a `portfolio` via `portfolio_holdings`.
 
 ## Database Schema
@@ -78,10 +82,10 @@ Legacy: a one-way migration in `init_db()` promotes any pre-existing `investment
 
 ## UI Structure
 
-- `src/components/EntityGrid.tsx` — generic entity list/table for `assets` (and other entity types). `CATEGORY_COLUMNS` adds category-specific columns when a single category is selected: `Stock` → Ticker + Quantity, `Mutual Fund` → Scheme Code + Units. `dispatchSatelliteData()` handles the Stock/Mutual Fund branch: diffs submitted `holding_lots` against existing ones fetched from `/api/assets/{id}/holdings`, issuing PUT/POST/DELETE per lot as needed.
-- `src/components/DynamicForm.tsx` — `HOLDING_CATEGORIES = ['Stock', 'Mutual Fund']`; `isHolding` branch swaps the standard "current_value / invested_amount" fields for institution, acquisition date, current value, status, owner, and renders `<HoldingLotsEditor>` for lot entry instead of a single cost field.
-- `src/components/HoldingLotsEditor.tsx` — sub-component for adding/editing/removing purchase lots (date, quantity, price per unit, notes); shows a live-computed total quantity and average cost/unit as the user edits, purely client-side (the authoritative weighted average is recomputed server-side on save).
-- `src/components/Simulations.tsx` — no dedicated investment-growth scenario type exists; it references investments only via generic "increase_sip" and property-purchase scenarios in the wealth simulation sandbox, not per-holding.
+- `frontend/src/components/EntityGrid.tsx` — generic entity list/table for `assets` (and other entity types). `CATEGORY_COLUMNS` adds category-specific columns when a single category is selected: `Stock` → Ticker + Quantity, `Mutual Fund` → Scheme Code + Units. `dispatchSatelliteData()` handles the Stock/Mutual Fund branch: diffs submitted `holding_lots` against existing ones fetched from `/api/assets/{id}/holdings`, issuing PUT/POST/DELETE per lot as needed.
+- `frontend/src/components/DynamicForm.tsx` — `HOLDING_CATEGORIES = ['Stock', 'Mutual Fund']`; `isHolding` branch swaps the standard "current_value / invested_amount" fields for institution, acquisition date, current value, status, owner, and renders `<HoldingLotsEditor>` for lot entry instead of a single cost field.
+- `frontend/src/components/HoldingLotsEditor.tsx` — sub-component for adding/editing/removing purchase lots (date, quantity, price per unit, notes); shows a live-computed total quantity and average cost/unit as the user edits, purely client-side (the authoritative weighted average is recomputed server-side on save).
+- `frontend/src/components/Simulations.tsx` — no dedicated investment-growth scenario type exists; it references investments only via generic "increase_sip" and property-purchase scenarios in the wealth simulation sandbox, not per-holding.
 
 ## API Contracts
 
@@ -98,7 +102,7 @@ None. No AI/LLM feature exists for Investments (or any domain) in the current co
 
 ## Reports
 
-- `src/components/Reports.tsx`: `exportInvestmentsCSV()` exports all rows from `data.assets` (name, category, current value, invested amount) to CSV — note this is not filtered to exclude Property/Insurance, so it currently includes every asset category, not strictly "investments" in the narrow sense.
+- `frontend/src/components/Reports.tsx`: `exportInvestmentsCSV()` exports all rows from `data.assets` (name, category, current value, invested amount) to CSV — note this is not filtered to exclude Property/Insurance, so it currently includes every asset category, not strictly "investments" in the narrow sense.
 - The markdown report (`exportMarkdownReport()`) includes an "Assets Registry" section listing every asset's name, category, current value, and invested amount.
 - No per-holding XIRR, CAGR, or realized/unrealized gain figures appear in any report — only current value and invested amount.
 

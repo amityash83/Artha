@@ -9,7 +9,7 @@ Income capture exists so Artha can compute cash-flow health (savings rate, inves
 - Generic CRUD for per-item income records (`income` table: Salary, Bonus, Rental, Dividend, Interest categories) via `/api/entities/income`.
 - A separate, independent monthly aggregate log (`monthly_cash_flows` table) capturing one row per month with `net_salary`, `other_income`, `household_expenses`, `emi`, `insurance_premium`, `investments`, `one_time_expenses` — manually entered by the user each month.
 - Cash-flow health ratios (savings rate, investment rate, debt burden, expense ratio) computed from the `monthly_cash_flows` log, plus a what-if simulator (`/api/calculations/cash-flow/simulate`) for scenario planning (salary change, bonus, new EMI, expense reduction, etc.).
-- **Budget Planning** (`src/components/BudgetPlanner.tsx`, a third, distinct feature living in this same conceptual space): per-Expense-category monthly budgets vs. actual spend. This is not covered by the original blueprint's domain list at all — it's documented here because it's the closest existing domain, not because it was anticipated. See Data Model below for how it relates (loosely) to `income`/`monthly_cash_flows`.
+- **Budget Planning** (`frontend/src/components/BudgetPlanner.tsx`, a third, distinct feature living in this same conceptual space): per-Expense-category monthly budgets vs. actual spend. This is not covered by the original blueprint's domain list at all — it's documented here because it's the closest existing domain, not because it was anticipated. See Data Model below for how it relates (loosely) to `income`/`monthly_cash_flows`.
 
 ## Out of Scope
 
@@ -27,12 +27,18 @@ Income capture exists so Artha can compute cash-flow health (savings rate, inves
 
 ## Data Model
 
-Income is modeled two different ways that overlap but do not talk to each other:
+Since 2026-10 the two tables have distinct, documented roles (the earlier "two overlapping mechanisms" seam is resolved by scoping, not merging):
 
-1. **`income` entity table** — one row per income source (e.g. "Primary Salary", "Rental — Flat 2B"), with `category_id` (FK → categories, entity_type='Income': Salary/Bonus/Rental/Dividend/Interest), `amount`, `frequency` (free-text, default 'Monthly'), `growth_rate`, `taxable` (boolean int), `source` (free-text), `metadata_json` for custom fields. This is the generic, metadata-driven entity used by `EntityGrid`/`DynamicForm` like any other domain (accounts/assets/liabilities/goals).
-2. **`monthly_cash_flows` table** — one row per calendar month (`month` TEXT, UNIQUE), with a fixed, hand-rolled set of aggregate columns: `net_salary`, `other_income`, `household_expenses`, `emi`, `insurance_premium`, `investments`, `one_time_expenses`, `notes`. This is what `CashFlowPlanning.tsx` actually reads and writes (`data.cash_flows` from `/api/init`, and the dedicated `/api/cash-flows` CRUD routes) — it does **not** read from the `income` table at all.
+1. **`income` / `expenses`: the recurring plan.** One row per expected source or commitment, per person: `owner_id` (FK → people; existing rows were assigned to the Primary Owner by an idempotent `init_db()` migration), `category_id` (Income: Salary/Bonus/Rental/Dividend/Interest; Expense categories), `amount` per period, `frequency` (Monthly / Quarterly / Half-Yearly / Yearly; matched case-insensitively for older free-text rows), `taxable` (income), `metadata_json` for custom fields. Salary's amount is **gross**; take-home is the Salary category's `net_amount` custom field (`fields_definition`, backfilled for older databases). Edited on the **Income & Expenses** screen (`frontend/src/components/IncomeExpenses.tsx`, the generic `EntityGrid`/`DynamicForm`). `/api/init` returns each row with `owner_name` and its custom fields flattened on.
+2. **`monthly_cash_flows`: what actually happened each month.** One row per calendar month with household aggregates (`net_salary` = take-home, `other_income`, `household_expenses`, `emi`, `insurance_premium`, `investments`, `one_time_expenses`). `CashFlowPlanning.tsx`'s ratios and simulator use only this log. Its **Auto-Fill** pre-fills a new month from the plan and the portfolio:
+   - net salary from Salary entries' take-home (naming entries without one);
+   - other income from non-salary income entries (property rent only when the plan has no Rental entry, to avoid double counting);
+   - household expenses from expense entries other than EMI;
+   - EMIs from loans, premiums from policies, investments from goal contributions.
 
-Practically: the `income` table is available for anyone using the generic entity grid to log individual income sources, but the actual Cash Flow Planning UI/analysis (ratios, simulator, auto-fill) is built entirely on the older, coarser-grained `monthly_cash_flows` log. The two are not synced — adding a Salary row to `income` has no effect on the `monthly_cash_flows` figures used for savings-rate calculations, and vice versa. This is a real architectural seam, not a documentation gap: they are two different tables serving what reads like the same conceptual purpose, from different points in the schema's evolution.
+   The user then corrects it to the actual figures.
+
+The Tax Planner reads the plan per person (`backend/tax/prefill.py`; the profile estimate filters income by `owner_id` too).
 
 **A third, related mechanism**: `BudgetPlanner.tsx` adds per-category monthly budgeting on the *expense* side — it reads `categories` filtered to `entity_type = 'Expense'`, lets the user set a `monthly_budget` value per category (the `categories.monthly_budget` column, added via a migration — see `05-Database-Architecture.md`), and computes "actual spent" for the selected month by querying `/api/entities/transactions` client-side and summing `Debit`-type transactions whose `category_id` matches, filtered by `transaction_date` prefix. This is a fourth data source (transactions, filtered/aggregated in the browser) alongside `income`, `monthly_cash_flows`, and `expenses` — none of these four are reconciled with each other. A transaction categorized as a Debit against "Groceries" does not update the `expenses` table, `monthly_cash_flows.household_expenses`, or anything in `income` — it only shows up in `BudgetPlanner.tsx`'s client-computed "spent this month" figure.
 
@@ -49,7 +55,8 @@ Practically: the `income` table is available for anyone using the generic entity
 ## Business Rules
 
 - `target_savings_rate` (financial_rules, category "Cash Flow", default 35.0%) — "checked on the dashboard indicator" per its description; consumed as a threshold comparison in the cash-flow UI, not in `decision_engine.py`.
-- Hardcoded ratio-health bands (per hardcoded_vs_dynamic.md, implemented in `CashFlowPlanning.tsx`, not DB-configurable): Savings Rate green >30% / yellow 15–30% / red <15%; Investment Rate green >20% / yellow 10–20% / red <10%; Debt Burden (EMI/Income) green <30% / yellow 30–50% / red >50%; Expense Ratio green <50% / yellow 50–70% / red >70%; Liquidity Buffer green ≥6 months / yellow 3–6 / red <3.
+- **Savings rate** is the share of income not spent: (left over + invested) ÷ income, where left over = income − household and one-off spending − EMIs − premiums − investments. Money invested counts as saved (as the rule's Knowledge article defines it), so investing more never lowers it; EMIs and premiums are commitments and don't count. The page (`CashFlowPlanning.tsx`) and the simulator compute it the same way (`test_cash_flow_simulate.py`). Before October 2026 both excluded investments, so a higher SIP showed as a lower savings rate.
+- Hardcoded bands in `CashFlowPlanning.tsx` (not DB-configurable): savings rate "On target" at or above `target_savings_rate`, amber from 70% of it, red below; EMI share of income comfortable up to 30%, worth watching to 40%, heavy above. Cash in accounts is shown as months of spending plus EMIs, with no band (the Dashboard's emergency-fund card owns that judgement).
 - `/api/calculations/cash-flow/simulate` hardcodes its own recommendation thresholds independently of the rules above: flags "debt burden ratio exceeds 40%" and "savings rate below 20%" as separate literal cutoffs baked directly into the endpoint's Python code (not the same 30/50 or 15/30 bands used by the dashboard meters, and not read from `financial_rules`).
 - No enforcement or validation ties the `income` table's `growth_rate`/`taxable` fields into any downstream calculation that was found — they are captured but currently inert.
 
@@ -61,10 +68,10 @@ Practically: the `income` table is available for anyone using the generic entity
 
 ## UI Structure
 
-- `src/components/CashFlowPlanning.tsx` — the actual cash-flow domain UI: monthly log table/history (backed by `monthly_cash_flows`), ratio health meters, an auto-fill mechanism that pulls current EMIs from `liabilities`, rental income from Property-category `assets`, and goal contributions from `goals` into a new monthly log entry, plus the salary/bonus/EMI/expense scenario simulator.
-- `src/components/EntityGrid.tsx` / `DynamicForm.tsx` — generic entity grid/form covering the separate `income` table; the `'income' || 'expenses'` branch in DynamicForm sets standard fields `amount` (number), `frequency` (text), `status` (select) — note `status` is not an actual column on the `income` table DDL, so it is captured into `metadata_json` via `serialize_entity_payload`'s fallback, same as any unrecognized field.
+- `frontend/src/components/CashFlowPlanning.tsx` — the actual cash-flow domain UI: monthly log table/history (backed by `monthly_cash_flows`), ratio health meters, an auto-fill mechanism that pulls current EMIs from `liabilities`, rental income from Property-category `assets`, and goal contributions from `goals` into a new monthly log entry, plus the salary/bonus/EMI/expense scenario simulator.
+- `frontend/src/components/EntityGrid.tsx` / `DynamicForm.tsx` — generic entity grid/form covering the separate `income` table; the `'income' || 'expenses'` branch in DynamicForm sets standard fields `amount` (number), `frequency` (text), `status` (select) — note `status` is not an actual column on the `income` table DDL, so it is captured into `metadata_json` via `serialize_entity_payload`'s fallback, same as any unrecognized field.
 - There is no dedicated "Income" nav item/page distinct from the generic entity grid — a user manages `income` rows the same way they'd manage `assets` or `expenses`, while cash-flow analysis lives entirely in the separately-named `CashFlowPlanning.tsx`.
-- `src/components/BudgetPlanner.tsx` — its own nav tab (`budget-planner`), separate from both of the above: month selector, a per-Expense-category budget input (persisted to `categories.monthly_budget`), and a computed "spent so far" figure per category for the selected month.
+- `frontend/src/components/BudgetPlanner.tsx` — its own nav tab (`budget-planner`), separate from both of the above: month selector, a per-Expense-category budget input (persisted to `categories.monthly_budget`), and a computed "spent so far" figure per category for the selected month.
 
 ## API Contracts
 

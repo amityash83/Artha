@@ -29,7 +29,7 @@ from backend.calculations import resolve_reward_rate
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 FIXTURES_PATH = os.path.join(os.path.dirname(__file__), "fixtures", "reward_rate_parity_cases.json")
-TS_SOURCE = os.path.join(REPO_ROOT, "src", "lib", "rewardRate.ts")
+TS_SOURCE = os.path.join(REPO_ROOT, "frontend", "src", "lib", "rewardRate.ts")
 HARNESS_SCRIPT = os.path.join(REPO_ROOT, "scripts", "reward_rate_parity_harness.js")
 
 

@@ -80,11 +80,14 @@ pip install -r backend/requirements.txt
 pip install pyinstaller
 npm install
 
-npm start                       # Windows: Vite + FastAPI + Electron, all at once
-# macOS/Linux: ./artha.sh start (dev convenience only, not packaging)
+./artha start                   # backend + web UI + desktop window (Windows: .\artha.ps1 start)
+./artha start web               # web app only, open http://localhost:5183
+./artha status                  # what's running, URLs, database, logs, builds
+./artha stop                    # also: restart, logs [-f], build, package
+# ./start.sh and ./stop.sh still work as aliases
 ```
 
-Requires [Node.js](https://nodejs.org/) v20+ and [Python](https://www.python.org/) v3.12+.
+Requires [Node.js](https://nodejs.org/) v22.12+ and [Python](https://www.python.org/) v3.12+.
 
 For a more detailed step-by-step (including how to produce your own portable
 build), see [BUILD_GUIDE.md](BUILD_GUIDE.md).

@@ -47,10 +47,11 @@ correctness of what's already shipped:
   to without a join). See `Domains/Banking.md`.
 - **`no_villa_equity` rule has zero enforcement code** — stored,
   editable, documented, never checked. See `06-Business-Rules-Engine.md`.
-- **`income` table and `monthly_cash_flows` table are non-synced
-  duplicates** of the same concept — `CashFlowPlanning.tsx` only ever
-  touches the latter. Decide whether to unify or explicitly scope them
-  as separate concerns. See `Domains/Income.md`.
+- ~~**`income` table and `monthly_cash_flows` table are non-synced
+  duplicates**~~ — **Resolved 2026-10** by scoping them separately:
+  `income`/`expenses` are the per-person recurring plan (Income &
+  Expenses screen); `monthly_cash_flows` is the monthly actuals log,
+  whose auto-fill now reads the plan. See `Domains/Income.md`.
 
 ## Phase 1 — Shipped Foundation (context, not a plan)
 
@@ -147,7 +148,8 @@ request rather than a pre-existing documented gap:
 - **Backend pytest suite**: first slice covering `calculations.py`'s
   pure functions, `init_db()` migration idempotency, and two
   `TestClient` API smoke tests (`backend/tests/`) — not yet
-  comprehensive, not yet wired into CI.
+  comprehensive. Wired into CI in 2026-10 (`.github/workflows/tests.yml`:
+  pytest on Python 3.12, plus the frontend typecheck/build).
 - **Docker image CI pipeline** (`.github/workflows/docker-build.yml`):
   builds and pushes `backend`/`frontend` images to GHCR on push to
   `main` and `v*` tags. Separate from the desktop-packaging pipeline
@@ -272,6 +274,51 @@ committed timeline. Distinct from the shipped phases above.
   `backend/tests/test_db_migrations.py`'s
   `test_init_db_seeds_ratio_health_meter_rules` and
   `hardcoded_vs_dynamic.md` §3 for the final thresholds.
+
+### Shipped in 2026-10
+
+- **Tax Planner** (2026-10, `backend/tax/`, `frontend/src/components/tax/`):
+  versioned per-year rule sets with verification levels (Income-tax Act,
+  2025 from FY 2026-27), a 14-step audited engine for both regimes, user-
+  editable rule sets, saved scenarios, a Corporate NPS optimiser, payslip
+  simulator, charts, month-by-month salary entry with TDS projection,
+  break-even/sensitivity analysis, and CSV/PDF reports. See
+  `Domains/Taxation.md`.
+- **Repo restructure and tooling** (2026-10): npm workspaces
+  (`frontend/`, `electron/`, `backend/`), dependency upgrade (React 19,
+  Vite 8, TypeScript 7, Electron 44), a locked-down Electron renderer
+  (preload bridge), and one cross-platform `artha` CLI for
+  start/stop/restart/status/logs/build/package.
+
+- **Design pass and money model** (2026-10-11): every page in one plain style;
+  a top bar with Go-to search; and Artha's own desktop menu. Overlapping pages
+  were merged: the Loan planner, and the monthly snapshot on the Dashboard.
+  Misleading figures were fixed, including card dues repeated monthly, ₹0
+  purchase lots and imaginary capital gains. The money model changes are in
+  `16-Session-Log.md`:
+  - Loans and cards follow the direction of the money.
+  - EMIs can be posted automatically, MMEX-style (interest charged, then the
+    EMI transferred).
+  - Floating-rate loans take dated rate changes.
+  - A property can carry several loans, and keeps a cost list (tax cost vs
+    total paid).
+  - Loans can move bank to bank by balance transfer.
+  - Fund type drives risk and tax.
+  - EPF accounts split employer EPF and pension.
+- **Off-machine backups, reminders, statement import** (2026-10-11):
+  - Every backup can also be copied to a second folder (cloud-synced or an
+    external disk).
+  - Payments due soon show under a bell in the top bar, and as desktop
+    notifications, with an account-short warning before EMIs.
+  - Bank statements (CSV/.xlsx) import into the ledger: duplicates are left
+    out, and each import can be undone. See `Domains/Calendar.md` and
+    `Domains/Banking.md`.
+- **Taxation simplified** (2026-10-11): one planner per person and year with
+  five tabs (Summary, Income, Deductions, Pay & TDS, Ways to save); the
+  specialist views are under More. The separate Quick estimate was folded in.
+  See `Domains/Taxation.md`.
+- **End-to-end tests** (2026-10-11): Playwright smoke tests (`e2e/`) open
+  every page and walk the key flows, in CI.
 
 ## Explicitly Not Planned
 

@@ -1,5 +1,8 @@
 from datetime import datetime, date
 
+from backend.formatting import inr
+from backend.risk import effective_risk, metadata
+
 def get_rules(cursor):
     cursor.execute("SELECT rule_key, value, is_enabled FROM financial_rules")
     return {row["rule_key"]: {"value": row["value"], "enabled": bool(row["is_enabled"])} for row in cursor.fetchall()}
@@ -43,7 +46,7 @@ def _recommend_emergency_fund(v: dict) -> dict:
         return {
             "category": "Emergency Fund",
             "title": "Emergency Fund Deficit",
-            "message": f"Emergency Fund is below rule limit of ₹{v['min_target']:,.0f} by ₹{v['gap']:,.0f}. Stop equity investing and redirect savings here.",
+            "message": f"Emergency Fund is below rule limit of {inr(v['min_target'])} by {inr(v['gap'])}. Stop equity investing and redirect savings here.",
             "status": "danger",
             "action_type": "save",
             "suggested_amount": v["gap"],
@@ -53,7 +56,7 @@ def _recommend_emergency_fund(v: dict) -> dict:
         return {
             "category": "Emergency Fund",
             "title": "Emergency Fund Building",
-            "message": f"Emergency Fund is currently ₹{v['current']:,.0f}. You are ₹{v['gap']:,.0f} away from your target of ₹{v['target']:,.0f}.",
+            "message": f"Emergency Fund is currently {inr(v['current'])}. You are {inr(v['gap'])} away from your target of {inr(v['target'])}.",
             "status": "warning",
             "action_type": "save",
             "suggested_amount": v["gap"],
@@ -65,7 +68,7 @@ def _recommend_emergency_fund(v: dict) -> dict:
         return {
             "category": "Emergency Fund",
             "title": "Emergency Fund Healthy",
-            "message": f"Emergency Fund is fully funded at ₹{v['current']:,.0f}.",
+            "message": f"Emergency Fund is fully funded at {inr(v['current'])}.",
             "status": "success",
             "action_type": "info",
             "suggested_amount": 0.0,
@@ -95,7 +98,7 @@ def _recommend_insurance_reserve(v: dict) -> dict:
         return {
             "category": "Insurance",
             "title": "Insurance Reserve Low",
-            "message": f"Insurance reserve is at ₹{v['current']:,.0f}, below your rule target of ₹{v['target']:,.0f}. Top up by ₹{v['gap']:,.0f}.",
+            "message": f"Insurance reserve is at {inr(v['current'])}, below your rule target of {inr(v['target'])}. Top up by {inr(v['gap'])}.",
             "status": "danger",
             "action_type": "save",
             "suggested_amount": v["gap"],
@@ -154,7 +157,7 @@ def _recommend_one_loan_prepayment(v: dict) -> dict:
         return {
             "category": "Loans",
             "title": f"Prepayment Recommended: {v['loan_name']}",
-            "message": f"Your {v['loan_name']} loan (Lender: {v['lender'] or 'N/A'}) has an ROI of {v['roi']}%. Since you have surplus liquidity of ₹{v['free_liquid']:,.0f}, prepaying ₹{v['prepay_amount']:,.0f} is highly recommended.",
+            "message": f"Your {v['loan_name']} loan (Lender: {v['lender'] or 'N/A'}) has an ROI of {v['roi']}%. Since you have surplus liquidity of {inr(v['free_liquid'])}, prepaying {inr(v['prepay_amount'])} is highly recommended.",
             "status": "warning",
             "action_type": "prepay",
             "suggested_amount": v["prepay_amount"],
@@ -204,7 +207,7 @@ def _recommend_debt_free_liquidity(v):
         return {
             "category": "Liquidity",
             "title": "Build Post-Debt Liquidity",
-            "message": f"You are debt-free! The rule recommends maintaining ₹{v['target']:,.0f} liquidity. You need ₹{v['gap']:,.0f} more.",
+            "message": f"You are debt-free! The rule recommends maintaining {inr(v['target'])} liquidity. You need {inr(v['gap'])} more.",
             "status": "warning",
             "action_type": "save",
             "suggested_amount": v["gap"],
@@ -214,7 +217,7 @@ def _recommend_debt_free_liquidity(v):
         return {
             "category": "Liquidity",
             "title": "Optimal Liquidity Achieved",
-            "message": f"Debt-free and holding ₹{v['current']:,.0f} in liquid funds. You are in a premium financial position.",
+            "message": f"Debt-free and holding {inr(v['current'])} in liquid funds. You are in a premium financial position.",
             "status": "success",
             "action_type": "info",
             "suggested_amount": 0.0,
@@ -240,7 +243,7 @@ def _recommend_villa_fund(v):
     return {
         "category": "Villa Fund",
         "title": "Villa Fund Shortfall",
-        "message": f"Villa fund is short by ₹{v['gap']:,.0f}. Expected completion: {v['expected_completion'] or 'N/A'}.",
+        "message": f"Villa fund is short by {inr(v['gap'])}. Expected completion: {v['expected_completion'] or 'N/A'}.",
         "status": "warning",
         "action_type": "save",
         "suggested_amount": v["gap"],
@@ -282,6 +285,45 @@ def _recommend_goal_funding_violations(verdicts: list) -> list:
     return [_recommend_one_goal_funding_violation(v) for v in verdicts]
 
 
+def _decide_goal_low_risk_violations(rows: list) -> list:
+    verdicts = []
+    for row in rows:
+        if not metadata(row["funding_sources_json"]).get("low_risk_only"):
+            continue
+        risk = effective_risk(row["category"], row["risk_level"], row["metadata_json"])
+        if risk == "Low":
+            continue
+        fund = metadata(row["metadata_json"]).get("fund_type")
+        what = f"{fund.lower()} fund" if fund and row["category"] == "Mutual Fund" else (row["category"] or "holding").lower()
+        verdicts.append({
+            "goal_id": row["goal_id"],
+            "goal_name": row["goal_name"],
+            "asset_name": row["asset_name"],
+            "risk": risk,
+            "what": what,
+            "rule_key": None,
+        })
+    return verdicts
+
+
+def _recommend_one_goal_low_risk_violation(v: dict) -> dict:
+    return {
+        "category": "Goal Funding",
+        "title": f"{v['goal_name']} has a {v['risk'].lower()}-risk holding",
+        "message": f"{v['goal_name']} is set to use only low-risk holdings, but {v['asset_name']} ({v['what']}, {v['risk'].lower()} risk) counts towards it. "
+                   f"Move it to another goal, or untick \"Only low-risk holdings\" on the goal.",
+        "status": "warning",
+        "action_type": "info",
+        "suggested_amount": 0.0,
+        "rule_key": v["rule_key"],
+        "related_entity_id": v["goal_id"],
+    }
+
+
+def _recommend_goal_low_risk_violations(verdicts: list) -> list:
+    return [_recommend_one_goal_low_risk_violation(v) for v in verdicts]
+
+
 def _decide_insurance_renewals(policies: list, policy: dict, today: date = None) -> list:
     today_dt = today or date.today()
     verdicts = []
@@ -310,7 +352,7 @@ def _recommend_one_insurance_renewal(v: dict) -> dict:
     return {
         "category": "Insurance Renewal",
         "title": f"Premium Due: {v['company'] or 'Insurance'}",
-        "message": f"Premium of ₹{v['premium']:,.0f} is due in {v['days_left']} days ({v['renewal_date_str']}).",
+        "message": f"Premium of {inr(v['premium'])} is due in {v['days_left']} days ({v['renewal_date_str']}).",
         "status": "danger",
         "action_type": "info",
         "suggested_amount": v["premium"],
@@ -394,7 +436,6 @@ def generate_recommendations(conn) -> list:
         LEFT JOIN categories cat ON g.category_id = cat.id
     """)
     goals = cursor.fetchall()
-
     # 5. Fetch Goal Funding Constraint violations (Check 5b's data source —
     # unrelated to financial_rules, a separate allow/deny-list table)
     cursor.execute("""
@@ -406,6 +447,19 @@ def generate_recommendations(conn) -> list:
         JOIN categories cat ON cat.id = gfc.excluded_category_id
     """)
     violations = cursor.fetchall()
+
+    # Check 5c: goals set to "Only low-risk holdings" (in the goal's funding_sources_json)
+    # funded by a holding whose effective risk isn't Low (backend/risk.py: a mutual
+    # fund's fund type, else its risk level, else the usual risk of its kind).
+    cursor.execute("""
+        SELECT g.id AS goal_id, g.name AS goal_name, g.funding_sources_json, a.name AS asset_name, a.risk_level, a.metadata_json, c.name AS category
+        FROM goals g
+        JOIN goal_holdings gh ON gh.goal_id = g.id
+        JOIN assets a ON a.id = gh.asset_id
+        LEFT JOIN categories c ON c.id = a.category_id
+        ORDER BY g.name, a.name
+    """)
+    low_risk_rows = cursor.fetchall()
 
     # 6. Fetch Insurance policies with a renewal date
     cursor.execute("""
@@ -429,6 +483,7 @@ def generate_recommendations(conn) -> list:
     if villa_rec is not None:
         recs.append(villa_rec)
     recs.extend(_recommend_goal_funding_violations(_decide_goal_funding_violations(violations)))
+    recs.extend(_recommend_goal_low_risk_violations(_decide_goal_low_risk_violations(low_risk_rows)))
     recs.extend(_recommend_insurance_renewals(_decide_insurance_renewals(insurance_policies, policy)))
 
     return recs
@@ -500,16 +555,16 @@ def generate_credit_card_annual_reviews(conn, liability_id: int = None) -> list:
             reason = "No annual fee — no cost to retain regardless of usage."
         elif net_value >= 0:
             verdict = "Keep"
-            reason = f"Reward value (₹{reward_val:,.0f}) covers the ₹{fee:,.0f} annual fee."
+            reason = f"Reward value ({inr(reward_val)}) covers the {inr(fee)} annual fee."
         elif on_pace is False and target > 0:
             verdict = "Downgrade"
-            reason = f"Not on pace to hit the ₹{target:,.0f} fee-waiver milestone before renewal, and reward value doesn't cover the fee on its own."
+            reason = f"Not on pace to hit the {inr(target)} fee-waiver milestone before renewal, and reward value doesn't cover the fee on its own."
         elif lounge_utilization is not None and lounge_utilization < 0.25 and fee > 3000:
             verdict = "Downgrade"
             reason = "High annual fee with low lounge utilization and reward value not covering the fee."
         else:
             verdict = "Close"
-            reason = f"Reward value (₹{reward_val:,.0f}) is below the ₹{fee:,.0f} annual fee with no offsetting milestone pace or benefit usage."
+            reason = f"Reward value ({inr(reward_val)}) is below the {inr(fee)} annual fee with no offsetting milestone pace or benefit usage."
 
         if verdict == "Keep" and fee > 0 and net_value > fee * 2:
             verdict = "Upgrade-Candidate"
@@ -528,6 +583,6 @@ def generate_credit_card_annual_reviews(conn, liability_id: int = None) -> list:
             "lounge_utilization": round(lounge_utilization, 2) if lounge_utilization is not None else None,
             "reason": reason,
             "next_review_date": renewal_dt.isoformat() if renewal_dt else None,
-            "caveat": "Based on manually-entered aggregate fields (points balance, statement spend, fee); a per-transaction spend ledger now exists in Artha but this review doesn't yet incorporate it.",
+            "caveat": "Based on the card's points balance, fee and the spend figures entered on the card, not on individual transactions.",
         })
     return reviews

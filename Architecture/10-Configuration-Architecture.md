@@ -19,7 +19,8 @@ Three distinct configuration surfaces exist, and they're easy to conflate:
    configuration, not financial policy: `active_db_path`,
    `recent_databases` (capped at 5, most-recent-first),
    `backup_on_open`/`backup_on_close`/`backup_count_limit`/
-   `custom_backup_dir`. Read/written by `backend/db.py`'s
+   `custom_backup_dir`, `mirror_backup_dir` (second backup folder) and its
+   `mirror_last_copied_at`/`mirror_last_error` status. Read/written by `backend/db.py`'s
    `load_settings()`/`save_settings()`, exposed via
    `/api/settings/database` and `/api/settings/backup`.
    `custom_backup_dir`, when set, is resolved uniformly by
@@ -67,8 +68,9 @@ a field set per category:
   `policy_type` selector swaps visible fields; see
   `Domains/Insurance.md`).
 - Credit Cards additionally has an entirely separate, non-generic screen
-  (`CreditCards.tsx`) that doesn't go through `DynamicForm` at all — see
-  the dual-persistence-path issue documented in `Domains/Credit-Cards.md`.
+  (`CreditCards.tsx`) that doesn't go through `DynamicForm` at all. It
+  still persists through the same `credit_card_details` satellite route
+  as the generic tab — see `Domains/Credit-Cards.md`.
 
 `EntityGrid.tsx`'s column rendering follows the same pattern: common
 columns per `entityType`, plus category-specific columns appended when

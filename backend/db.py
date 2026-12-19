@@ -11,6 +11,27 @@ SETTINGS_DIR = os.path.join(os.path.expanduser("~"), ".financeos")
 os.makedirs(SETTINGS_DIR, exist_ok=True)
 SETTINGS_PATH = os.path.join(SETTINGS_DIR, "settings.json")
 
+# Prefixed onto the legacy Taxation financial_rules rows' descriptions by init_db().
+SALARY_FIELDS_DEFINITION = [{"name": "net_amount", "type": "number", "label": "Take-home per period (after tax and deductions)"}]
+
+# One EPF asset per PF member account (each employer gets its own member ID under the one
+# UAN). The asset's value is the employee + employer shares (the form sets current_value
+# from them); the pension (EPS) share is recorded but not counted in net worth, since it's
+# a pension entitlement rather than a withdrawable balance. Figures come from the EPFO
+# passbook; Artha keeps balances, not a copy of the monthly ledger.
+EPF_FIELDS_DEFINITION = [
+    {"name": "employer_name", "type": "text", "label": "Employer"},
+    {"name": "uan", "type": "text", "label": "UAN"},
+    {"name": "member_id", "type": "text", "label": "Member ID"},
+    {"name": "transfer_status", "type": "select_epf_status", "label": "Account"},
+    {"name": "employee_share", "type": "number", "label": "Your share"},
+    {"name": "employer_share", "type": "number", "label": "Employer's share"},
+    {"name": "pension_share", "type": "number", "label": "Pension (EPS)"},
+    {"name": "balance_as_of", "type": "date", "label": "Passbook checked on"},
+]
+
+TAX_RULE_SUPERSEDED_PREFIX = "[Not used: tax figures now come from the versioned tax rule set for each financial year] "
+
 def load_settings():
     if os.path.exists(SETTINGS_PATH):
         try:
@@ -121,6 +142,22 @@ def get_db_connection():
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     return conn
+
+def _ensure_transaction_columns(cursor):
+    """Adds transactions.category_id / is_balance_exempt where missing (see init_db()).
+    Called twice: early, and again just before the Spend/Liability rebuild, because the
+    older legacy rebuilds in between recreate the table without these columns."""
+    try:
+        cursor.execute("PRAGMA table_info('transactions')")
+        tx_cols_precheck = [col['name'] for col in cursor.fetchall()]
+        if tx_cols_precheck and 'category_id' not in tx_cols_precheck:
+            cursor.execute("ALTER TABLE transactions ADD COLUMN category_id INTEGER REFERENCES categories(id)")
+            print("[Migration] Added category_id column to transactions.")
+        if tx_cols_precheck and 'is_balance_exempt' not in tx_cols_precheck:
+            cursor.execute("ALTER TABLE transactions ADD COLUMN is_balance_exempt INTEGER NOT NULL DEFAULT 0")
+            print("[Migration] Added is_balance_exempt column to transactions.")
+    except Exception as e:
+        print("[Migration Warning] transactions category_id/is_balance_exempt column migration error:", e)
 
 def init_db():
     db_path = get_db_path()
@@ -439,6 +476,71 @@ def init_db():
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_property_rental_ledger_asset ON property_rental_ledger(asset_id)")
 
+    # Floating-rate loans: dated rate changes (and the EMI, when the bank changed it rather
+    # than the tenure). previous_rate/previous_emi on the earliest row are the terms before
+    # any recorded change. Interest is charged at the rate in force on each date; past
+    # ledger entries are never rewritten (main.py loan_terms_on / apply_rate_changes).
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS loan_rate_changes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        liability_id INTEGER NOT NULL REFERENCES liabilities(id) ON DELETE CASCADE,
+        effective_date TEXT NOT NULL,
+        rate REAL NOT NULL,
+        emi REAL,
+        previous_rate REAL,
+        previous_emi REAL,
+        note TEXT,
+        UNIQUE(liability_id, effective_date)
+    )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_loan_rate_changes_liability ON loan_rate_changes(liability_id)")
+
+    # Bank statement imports (backend/statements.py): one row per import, and the ledger
+    # entries it posted, so a whole import can be undone.
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS statement_imports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER NOT NULL,
+        file_name TEXT,
+        imported_at TEXT NOT NULL,
+        line_count INTEGER NOT NULL DEFAULT 0,
+        first_date TEXT,
+        last_date TEXT
+    )
+    """)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS statement_import_entries (
+        import_id INTEGER NOT NULL REFERENCES statement_imports(id) ON DELETE CASCADE,
+        transaction_id INTEGER NOT NULL,
+        PRIMARY KEY (import_id, transaction_id)
+    )
+    """)
+
+    # Due-date reminders (backend/reminders.py): which ones were marked done or already raised
+    # as a notification. key = "<type>[:<loan id>]|<title>|<due date>", so a moved date is a new reminder.
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS reminder_state (
+        key TEXT PRIMARY KEY,
+        dismissed_at TEXT,
+        notified_on TEXT
+    )
+    """)
+
+    # What a property cost, by kind (main.PROPERTY_COST_KINDS): which kinds count towards the
+    # cost for capital gains, and which only towards what it really cost. Loan interest is
+    # not entered here: it comes from the Interest rows of the property's loans.
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS property_costs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+        cost_date TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        amount REAL NOT NULL CHECK(amount > 0),
+        notes TEXT
+    )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_property_costs_asset ON property_costs(asset_id)")
+
     # Insurance claims (satellite table: 1:many with assets, individual claim events)
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS insurance_claims (
@@ -572,10 +674,9 @@ def init_db():
     # Taxation domain (per-person, per-financial-year tax profile + itemized deductions +
     # realized capital-gains log). Regime/HRA inputs live on tax_profiles; itemized 80C/80D/etc
     # entries are a satellite table since each section bundles multiple concurrent instruments.
-    # Progressive slab brackets are NOT stored here — see calculations.py's TAX_SLABS, since a
-    # multi-bracket table doesn't fit financial_rules' one-value-per-key shape. Only the few
-    # genuinely-scalar, frequently-revised limits (80C cap, 80D caps, standard deduction, 87A
-    # rebate threshold, equity LTCG exemption/rates) live in financial_rules (seeded below).
+    # Tax slabs, limits and rates are NOT stored in the database at all — they live in
+    # versioned per-financial-year rule sets (backend/tax/rules/*.json) read by
+    # backend/tax/engine.py.
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS tax_profiles (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -634,6 +735,71 @@ def init_db():
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_cgr_asset ON capital_gains_realizations(asset_id)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_cgr_owner_fy ON capital_gains_realizations(owner_id, financial_year)")
 
+    # User-editable tax rule sets (see backend/tax/rule_store.py). Shipped rule sets are
+    # read-only JSON files bundled with the app; a user's own sets live here so they
+    # travel with the portable database. Each save is a new immutable version row, so a
+    # saved scenario's (rule_set_id, version) always resolves to exactly what it used.
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS tax_rule_sets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        rule_set_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        financial_year TEXT NOT NULL,
+        name TEXT NOT NULL,
+        based_on_rule_set_id TEXT,
+        based_on_version INTEGER,
+        content_json TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'archived')),
+        note TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(rule_set_id, version)
+    )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_tax_rule_sets_fy ON tax_rule_sets(financial_year)")
+
+    # Which rule set applies to a financial year when a computation doesn't name one.
+    # No row = the shipped rule set for that year.
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS tax_rule_set_selection (
+        financial_year TEXT PRIMARY KEY,
+        rule_set_id TEXT NOT NULL
+    )
+    """)
+
+    # Saved Tax Planner scenarios: immutable snapshots of inputs + the full computed
+    # result (with audit trail) + the exact rule set version and content hash used.
+    # "Recalculate under current rules" writes a new row pointing back via
+    # recalculated_from rather than overwriting history.
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS tax_scenarios (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        profile_id INTEGER REFERENCES tax_profiles(id) ON DELETE SET NULL,
+        financial_year TEXT NOT NULL,
+        rule_set_id TEXT NOT NULL,
+        rule_set_version INTEGER NOT NULL,
+        rule_set_hash TEXT NOT NULL,
+        inputs_json TEXT NOT NULL,
+        result_json TEXT NOT NULL,
+        computed_at TEXT NOT NULL,
+        recalculated_from INTEGER REFERENCES tax_scenarios(id) ON DELETE SET NULL,
+        notes TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_tax_scenarios_rule_set ON tax_scenarios(rule_set_id)")
+
+    # Tax Planner working state (inputs, year, optimisation), kept in the DB so it travels
+    # with the portable .db file. One row per slot; the planner uses 'default'.
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS tax_planner_drafts (
+        slot TEXT PRIMARY KEY,
+        content_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+    """)
+
     # Transactions (Normalized schema)
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS transactions (
@@ -642,7 +808,7 @@ def init_db():
         source_ref_id INTEGER,
         dest_ref_type TEXT CHECK(dest_ref_type IN ('Account', 'Asset', 'Liability', 'None')),
         dest_ref_id INTEGER,
-        type TEXT NOT NULL CHECK(type IN ('Credit', 'Debit', 'Transfer', 'Buy', 'Sell', 'Investment', 'Redemption', 'EMI', 'Prepayment', 'Spend')),
+        type TEXT NOT NULL CHECK(type IN ('Credit', 'Debit', 'Transfer', 'Buy', 'Sell', 'Investment', 'Redemption', 'EMI', 'Prepayment', 'Spend', 'Interest', 'Fee')),
         amount REAL NOT NULL CHECK(amount > 0.0),
         transaction_date TEXT NOT NULL,
         notes TEXT,
@@ -676,17 +842,7 @@ def init_db():
     # reverting its real balance impact, permanently. A column the UI never
     # writes closes both failure modes at the source rather than requiring every
     # call site to carefully reason about which of "old" vs "new" notes to trust.
-    try:
-        cursor.execute("PRAGMA table_info('transactions')")
-        tx_cols_precheck = [col['name'] for col in cursor.fetchall()]
-        if tx_cols_precheck and 'category_id' not in tx_cols_precheck:
-            cursor.execute("ALTER TABLE transactions ADD COLUMN category_id INTEGER REFERENCES categories(id)")
-            logger.info("[Migration] Added category_id column to transactions.")
-        if tx_cols_precheck and 'is_balance_exempt' not in tx_cols_precheck:
-            cursor.execute("ALTER TABLE transactions ADD COLUMN is_balance_exempt INTEGER NOT NULL DEFAULT 0")
-            logger.info("[Migration] Added is_balance_exempt column to transactions.")
-    except Exception as e:
-        logger.warning(f"[Migration Warning] transactions category_id/is_balance_exempt column migration error: {e}")
+    _ensure_transaction_columns(cursor)
 
     # goals.category_id: replaces decision_engine.py's old substring-matching
     # ("emergency" in goal.name.lower(), etc.) with a real, structural way to
@@ -902,6 +1058,9 @@ def init_db():
         tx_cols = [row['name'] for row in cursor.fetchall()]
         if 'account_id' in tx_cols or 'source_ref_type' not in tx_cols:
             logger.info("[Migration] Migrating transactions table...")
+            # A leftover from an earlier failed attempt is an incomplete copy (the real
+            # table is only dropped once the copy succeeds): start again from scratch.
+            cursor.execute("DROP TABLE IF EXISTS transactions_temp")
             cursor.execute("""
             CREATE TABLE IF NOT EXISTS transactions_temp (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -984,6 +1143,7 @@ def init_db():
         tx_sql_row = cursor.fetchone()
         if tx_sql_row and "'Prepayment'" not in tx_sql_row['sql']:
             logger.info("[Migration] Expanding transactions.type CHECK to include EMI/Prepayment...")
+            cursor.execute("DROP TABLE IF EXISTS transactions_checkfix")  # incomplete copy from a failed run
             cursor.execute("""
             CREATE TABLE transactions_checkfix (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1021,11 +1181,15 @@ def init_db():
     # already exist on the table by this point (added earlier, unconditionally,
     # above) so they're carried through unchanged here — this rebuild only
     # touches the CHECK-constrained columns.
+    # The legacy rebuilds above recreate the table without category_id/is_balance_exempt,
+    # which this rebuild copies: make sure they exist (on an old database they were just dropped).
+    _ensure_transaction_columns(cursor)
     try:
         cursor.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='transactions'")
         tx_sql_row = cursor.fetchone()
         if tx_sql_row and "'Spend'" not in tx_sql_row['sql']:
             logger.info("[Migration] Expanding transactions CHECKs for Spend/Liability, backfilling EMI/Prepayment dest_ref_type...")
+            cursor.execute("DROP TABLE IF EXISTS transactions_checkfix2")  # incomplete copy from a failed run
             cursor.execute("""
             CREATE TABLE transactions_checkfix2 (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1056,8 +1220,62 @@ def init_db():
     except Exception as e:
         logger.warning(f"[Migration Warning] transactions Spend/Liability CHECK expansion failed: {e}")
 
+    # Expand transactions.type for the loan charge labels 'Interest' and 'Fee' (MMEX-style
+    # loan accounts: interest is charged to the loan each month, the EMI is a transfer that
+    # pays it down). Behaviour comes from direction, not type (adjust_double_entry_balances),
+    # so this only widens the allowed labels. Same rebuild pattern as above.
+    try:
+        cursor.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='transactions'")
+        tx_sql_row = cursor.fetchone()
+        if tx_sql_row and "'Interest'" not in tx_sql_row['sql']:
+            print("[Migration] Expanding transactions.type CHECK for Interest/Fee...")
+            cursor.execute("DROP TABLE IF EXISTS transactions_checkfix3")  # incomplete copy from a failed run
+            cursor.execute("""
+            CREATE TABLE transactions_checkfix3 (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source_ref_type TEXT CHECK(source_ref_type IN ('Account', 'Asset', 'Liability', 'None')),
+                source_ref_id INTEGER,
+                dest_ref_type TEXT CHECK(dest_ref_type IN ('Account', 'Asset', 'Liability', 'None')),
+                dest_ref_id INTEGER,
+                type TEXT NOT NULL CHECK(type IN ('Credit', 'Debit', 'Transfer', 'Buy', 'Sell', 'Investment', 'Redemption', 'EMI', 'Prepayment', 'Spend', 'Interest', 'Fee')),
+                amount REAL NOT NULL CHECK(amount > 0.0),
+                transaction_date TEXT NOT NULL,
+                notes TEXT,
+                linked_goal_id INTEGER REFERENCES goals(id),
+                category_id INTEGER REFERENCES categories(id),
+                is_balance_exempt INTEGER NOT NULL DEFAULT 0
+            )
+            """)
+            cursor.execute("""
+            INSERT INTO transactions_checkfix3
+                (id, source_ref_type, source_ref_id, dest_ref_type, dest_ref_id, type, amount, transaction_date, notes, linked_goal_id, category_id, is_balance_exempt)
+            SELECT id, source_ref_type, source_ref_id, dest_ref_type, dest_ref_id, type, amount, transaction_date, notes, linked_goal_id, category_id, is_balance_exempt
+            FROM transactions
+            """)
+            cursor.execute("DROP TABLE transactions")
+            cursor.execute("ALTER TABLE transactions_checkfix3 RENAME TO transactions")
+            print("[Migration] transactions Interest/Fee CHECK expansion complete.")
+    except Exception as e:
+        print("[Migration Warning] transactions Interest/Fee CHECK expansion failed:", e)
+
     cursor.execute("PRAGMA foreign_keys = ON")
 
+
+    # EMI Tool saved profiles (/api/settings/emi-profiles). Dropped from init_db() by the
+    # metadata-driven refactor while the routes still used it, so saving a profile failed
+    # on every database; restored with its original columns.
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS emi_profiles (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        loan_amount REAL NOT NULL,
+        roi REAL NOT NULL,
+        tenure_value INTEGER NOT NULL,
+        tenure_unit TEXT NOT NULL,
+        start_date TEXT NOT NULL,
+        prepayments TEXT NOT NULL
+    )
+    """)
 
     # Keep snapshots & monthly_cash_flows for backward compatibility / historical logs
     cursor.execute("""
@@ -1102,7 +1320,7 @@ def init_db():
         ('Asset', 'Mutual Fund', json.dumps([{"name": "ticker", "type": "text", "label": "Scheme Code"}])),
         ('Asset', 'Stock', json.dumps([{"name": "ticker", "type": "text", "label": "Ticker Symbol"}])),
         ('Asset', 'Gold', None),
-        ('Asset', 'EPF', None),
+        ('Asset', 'EPF', json.dumps(EPF_FIELDS_DEFINITION)),
         ('Asset', 'PPF', None),
         ('Asset', 'NPS', None),
         ('Asset', 'Fixed Deposit', json.dumps([{"name": "duration_months", "type": "number", "label": "Duration (Months)"}])),
@@ -1117,7 +1335,9 @@ def init_db():
         ('Liability', 'Credit Card', None),
         ('Liability', 'Car Loan', None),
         # Income
-        ('Income', 'Salary', None),
+        # Gross is the entry's amount (what the Tax Planner needs); take-home is what
+        # Cash Flow Planning's monthly log records as "net salary".
+        ('Income', 'Salary', json.dumps(SALARY_FIELDS_DEFINITION)),
         ('Income', 'Bonus', None),
         ('Income', 'Rental', None),
         ('Income', 'Dividend', None),
@@ -1251,11 +1471,10 @@ def init_db():
         VALUES (?, ?, ?, ?, ?, ?)
         """, (rule_key, rule_name, desc, val, cat, enabled))
 
-    # Taxation domain scalar limits. These are a best-effort snapshot of recent Indian
-    # tax law — NOT tax advice, they will go stale as Finance Acts change, which is
-    # exactly why they're editable via Settings > Financial Rules rather than hardcoded.
-    # Progressive slab brackets (which can't be a single value) live in calculations.py's
-    # TAX_SLABS instead.
+    # Legacy Taxation-domain scalar limits. Superseded by the versioned tax rule sets in
+    # backend/tax/rules/*.json: the tax engine no longer reads any of these keys. The rows
+    # are still seeded and kept (not deleted) because knowledge_articles soft-reference
+    # some of them via related_rule_key, and existing installs may have user edits.
     default_tax_rules = [
         ("section_80c_limit", "Section 80C Deduction Limit", "Combined annual cap for 80C investments (PPF/ELSS/life insurance/etc.)", 150000.0, "Taxation", 1),
         ("section_80d_self_limit", "Section 80D Limit (Self/Family, Non-Senior)", "Health insurance premium deduction cap, self/family under 60", 25000.0, "Taxation", 1),
@@ -1276,6 +1495,15 @@ def init_db():
         INSERT OR IGNORE INTO financial_rules (rule_key, rule_name, description, value, category, is_enabled)
         VALUES (?, ?, ?, ?, ?, ?)
         """, (rule_key, rule_name, desc, val, cat, enabled))
+    # Say so on every row, new or existing, so editing one in Settings > Financial Rules
+    # isn't mistaken for changing a tax calculation. Guarded on the prefix so it's a
+    # no-op once applied (and never clobbers a description twice).
+    cursor.execute(f"""
+        UPDATE financial_rules
+        SET description = ? || description
+        WHERE rule_key IN ({", ".join("?" for _ in default_tax_rules)})
+          AND description NOT LIKE ?
+    """, [TAX_RULE_SUPERSEDED_PREFIX] + [r[0] for r in default_tax_rules] + [TAX_RULE_SUPERSEDED_PREFIX + "%"])
 
     # Remove the old hardcoded no_villa_equity rule for existing installs — superseded
     # by the generic goal_funding_constraints table (see below). Naturally idempotent:
@@ -2131,31 +2359,38 @@ def init_db():
     except Exception as e:
         logger.warning(f"[Migration Warning] insurance_details backfill error: {e}")
 
-    # H. Backfill holding_lots from existing Stock/Mutual Fund assets (one synthetic opening lot each)
+    # H. Backfill holding_lots from existing Stock/Mutual Fund assets (one opening lot each),
+    # only where there is a real cost to carry over. This runs on every startup, and used to
+    # give every lot-less holding a "1 unit at ₹0" lot dated that day: a cost of nil reads as
+    # the whole value being profit (a 200% return, the full value as a taxable gain). A
+    # holding with no lots is handled everywhere; the Assets list asks for its purchase lots.
     try:
         cursor.execute("""
             SELECT a.id, a.purchase_date, a.quantity, a.cost_price FROM assets a
             JOIN categories c ON a.category_id = c.id
             WHERE c.name IN ('Stock', 'Mutual Fund')
             AND a.id NOT IN (SELECT DISTINCT asset_id FROM holding_lots)
+            AND COALESCE(a.cost_price, 0) > 0 AND COALESCE(a.quantity, 0) > 0
         """)
         holding_rows = cursor.fetchall()
         for row in holding_rows:
-            qty = row['quantity'] if row['quantity'] and row['quantity'] > 0 else 1.0
-            cost = row['cost_price'] if row['cost_price'] and row['cost_price'] > 0 else 0.0
-            price_per_unit = (cost / qty) if qty > 0 else cost
             cursor.execute("""
                 INSERT INTO holding_lots (asset_id, purchase_date, quantity, price_per_unit, notes)
                 VALUES (?, ?, ?, ?, ?)
             """, (
                 row['id'],
                 row['purchase_date'] or datetime.now().strftime('%Y-%m-%d'),
-                qty,
-                price_per_unit,
+                row['quantity'],
+                row['cost_price'] / row['quantity'],
                 'Auto-migrated opening lot'
             ))
         if holding_rows:
             logger.info(f"[Migration] Backfilled holding_lots for {len(holding_rows)} stock/mutual fund asset(s).")
+        # Remove the ₹0 placeholders earlier versions created (only those: tagged by this
+        # migration and carrying no cost). Real lots, including ones the user entered, stay.
+        cursor.execute("DELETE FROM holding_lots WHERE notes = 'Auto-migrated opening lot' AND COALESCE(price_per_unit, 0) <= 0")
+        if cursor.rowcount:
+            logger.info(f"[Migration] Removed {cursor.rowcount} placeholder ₹0 opening lot(s).")
     except Exception as e:
         logger.warning(f"[Migration Warning] holding_lots backfill error: {e}")
 
@@ -2268,6 +2503,60 @@ def init_db():
             logger.info(f"[Migration] Converted manual current_statement_spend into dated Spend transactions for {converted} card(s).")
     except Exception as e:
         logger.warning(f"[Migration Warning] current_statement_spend baseline conversion error: {e}")
+
+    # Income and expense entries (the recurring plan) belong to a person, like assets and
+    # liabilities. Added later, so existing rows (and any written without an owner) are
+    # assigned to the Primary Owner. Idempotent.
+    for table in ('income', 'expenses'):
+        # Its own step: the tax queries filter on this column, so a failure here must be
+        # loud and must not take the steps below down with it.
+        try:
+            cols = [r['name'] for r in cursor.execute(f"PRAGMA table_info('{table}')").fetchall()]
+            if 'owner_id' not in cols:
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN owner_id INTEGER REFERENCES people(id)")
+                print(f"[Migration] Added owner_id to {table}.")
+        except Exception as e:
+            print(f"[Migration ERROR] Could not add owner_id to {table}; per-person income/expense features will fail:", e)
+    try:
+        primary = cursor.execute(
+            "SELECT id FROM people ORDER BY CASE role WHEN 'Primary Owner' THEN 0 ELSE 1 END, id LIMIT 1").fetchone()
+        if primary:
+            for table in ('income', 'expenses'):
+                cursor.execute(f"UPDATE {table} SET owner_id = ? WHERE owner_id IS NULL", (primary['id'],))
+        # Salary's take-home field, for databases seeded before it existed.
+        cursor.execute("UPDATE categories SET fields_definition = ? WHERE entity_type = 'Income' AND name = 'Salary' "
+                       "AND (fields_definition IS NULL OR fields_definition = '')", (json.dumps(SALARY_FIELDS_DEFINITION),))
+        # EPF account fields, likewise.
+        cursor.execute("UPDATE categories SET fields_definition = ? WHERE entity_type = 'Asset' AND name = 'EPF' "
+                       "AND (fields_definition IS NULL OR fields_definition = '')", (json.dumps(EPF_FIELDS_DEFINITION),))
+    except Exception as e:
+        print("[Migration Warning] income/expenses owner migration error:", e)
+
+    # Liability owners: the loan forms used to send a free-text "owner" (stored in
+    # metadata_json) while liabilities.owner_id silently defaulted to 1. Where that text
+    # names a person, move it onto owner_id and drop the key; unmatched text is left as it
+    # was. Idempotent: rows without an "owner" key are skipped.
+    try:
+        people = {}
+        for r in cursor.execute("SELECT id, name FROM people ORDER BY id").fetchall():
+            people.setdefault(r['name'].strip().lower(), r['id'])  # same name twice: the earliest person
+        moved = 0
+        for row in cursor.execute("SELECT id, metadata_json FROM liabilities WHERE metadata_json LIKE ?", ('%"owner"%',)).fetchall():
+            try:
+                meta = json.loads(row['metadata_json'] or '{}')
+            except ValueError:
+                continue
+            text = meta.get('owner')
+            person = people.get(text.strip().lower()) if isinstance(text, str) else None
+            if person is None:
+                continue
+            del meta['owner']
+            cursor.execute("UPDATE liabilities SET owner_id = ?, metadata_json = ? WHERE id = ?", (person, json.dumps(meta), row['id']))
+            moved += 1
+        if moved:
+            print(f"[Migration] Set the owner of {moved} liabilit{'y' if moved == 1 else 'ies'} from the old free-text owner field.")
+    except Exception as e:
+        print("[Migration Warning] liability owner migration error:", e)
 
     conn.commit()
     conn.close()
