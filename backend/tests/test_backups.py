@@ -17,7 +17,7 @@ def _touch_db(value="x"):
     conn.execute("INSERT INTO backup_probe VALUES (?)", (value,))
     conn.commit()
     conn.close()
-    time.sleep(0.01)  # keep each write's mtime distinct from the previous backup's
+    time.sleep(0.05)  # keep each write's mtime distinct (> Windows NTFS ~15.6ms tick)
 
 
 def _probe(path):
@@ -237,3 +237,104 @@ def test_a_lowered_limit_does_not_copy_what_it_then_prunes(initialized_db, tmp_p
     assert out["copied"] == []  # all four were already there; the two oldest are now gone from both
     assert len([n for n in os.listdir(second) if n.startswith("auto_")]) == 2
     assert len([b for b in backups.list_backups() if b["name"].startswith("auto_")]) == 2
+
+
+# --- Encrypted second copy -------------------------------------------------------------
+
+def test_encrypted_mirror_writes_enc_files_and_never_plaintext(initialized_db, tmp_path, monkeypatch):
+    second = tmp_path / "cloud"
+    second.mkdir()
+    monkeypatch.setenv("ARTHA_BACKUP_PASSPHRASE", "correct-horse-battery-staple")
+    _touch_db("secret-value")
+    backups.set_mirror_folder(str(second), encrypt=True)
+    made = backups.create_backup("manual")
+    enc_name = made["name"] + ".enc"
+    assert made["mirror"]["status"] == "success"
+    assert made["mirror"]["copied"] == [enc_name]
+    assert os.listdir(second) == [enc_name]
+    raw = (second / enc_name).read_bytes()
+    assert raw.startswith(backups.ENC_MAGIC)
+    assert not raw.startswith(b"SQLite format 3")
+    assert b"secret-value" not in raw
+    assert os.path.getmtime(second / enc_name) == os.path.getmtime(made["backup_file"])
+
+
+def test_encrypted_mirror_refuses_plaintext_when_passphrase_missing(initialized_db, tmp_path, monkeypatch):
+    second = tmp_path / "cloud"
+    second.mkdir()
+    monkeypatch.delenv("ARTHA_BACKUP_PASSPHRASE", raising=False)
+    _touch_db("one")
+    out = backups.set_mirror_folder(str(second), encrypt=True)
+    assert out["encrypted"] is True
+    assert out["passphrase_configured"] is False
+    assert "ARTHA_BACKUP_PASSPHRASE" in (out["last_error"] or "")
+    assert os.listdir(second) == []
+
+
+def test_encrypted_backup_roundtrip_restore_and_wrong_passphrase(initialized_db, tmp_path, monkeypatch):
+    second = tmp_path / "cloud"
+    second.mkdir()
+    monkeypatch.setenv("ARTHA_BACKUP_PASSPHRASE", "strong-passphrase-123")
+    _touch_db("original")
+    made = backups.create_backup("manual")
+    enc_name = made["name"] + ".enc"
+    enc_in_mirror = second / enc_name
+    backups.set_mirror_folder(str(second), encrypt=True)
+    assert enc_in_mirror.exists()
+
+    # Copy encrypted file into the primary backup folder and restore it.
+    enc_in_backups = os.path.join(backups.backup_dir(), enc_name)
+    import shutil
+    shutil.copy2(enc_in_mirror, enc_in_backups)
+    _touch_db("changed")
+
+    with pytest.raises(backups.BackupError) as e:
+        backups.restore_backup(enc_name, passphrase="wrong-passphrase")
+    assert e.value.status_code == 422
+    assert _probe(db.get_db_path()) == "changed"
+
+    res = backups.restore_backup(enc_name, passphrase="strong-passphrase-123")
+    assert res["status"] == "success" and res["restored"] == enc_name
+    assert _probe(db.get_db_path()) == "original"
+
+
+def test_encrypted_mirror_prunes_enc_files_by_limit(initialized_db, tmp_path, monkeypatch):
+    second = tmp_path / "cloud"
+    second.mkdir()
+    monkeypatch.setenv("ARTHA_BACKUP_PASSPHRASE", "prune-passphrase")
+    db.save_settings({"backup_count_limit": 2})
+    backups.set_mirror_folder(str(second), encrypt=True)
+    manual = backups.create_backup("manual")
+    for v in "abcd":
+        _touch_db(v)
+        backups.auto_backup("open")
+    enc_files = os.listdir(second)
+    autos = [n for n in enc_files if n.startswith("auto_") and n.endswith(".db.enc")]
+    assert len(autos) == 2
+    assert (manual["name"] + ".enc") in enc_files
+
+
+def test_encrypted_mirror_routes_and_restore_api(initialized_db, tmp_path, monkeypatch):
+    from backend.main import app
+    second = tmp_path / "cloud"
+    second.mkdir()
+    monkeypatch.setenv("ARTHA_BACKUP_PASSPHRASE", "api-passphrase")
+    _touch_db("via-api")
+    with TestClient(app) as client:
+        r = client.post("/api/settings/backup-mirror", json={"folder": str(second), "encrypt": True})
+        assert r.status_code == 200
+        assert r.json()["encrypted"] is True and r.json()["passphrase_configured"] is True
+        enc_files = [n for n in os.listdir(second) if n.endswith(".db.enc")]
+        assert len(enc_files) == 1
+        # Toggle off encrypt only (keeps folder)
+        r2 = client.post("/api/settings/backup-mirror", json={"encrypt": False})
+        assert r2.status_code == 200 and r2.json()["encrypted"] is False and r2.json()["folder"] == str(second)
+        # Restore encrypted copy through the API with wrong then right passphrase
+        import shutil
+        enc_name = enc_files[0]
+        shutil.copy2(second / enc_name, os.path.join(backups.backup_dir(), enc_name))
+        _touch_db("later")
+        bad = client.post("/api/backup/restore", data={"backup_name": enc_name, "passphrase": "nope"})
+        assert bad.status_code == 422
+        ok = client.post("/api/backup/restore", data={"backup_name": enc_name, "passphrase": "api-passphrase"})
+        assert ok.status_code == 200 and _probe(db.get_db_path()) == "via-api"

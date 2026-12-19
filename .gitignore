@@ -61,3 +61,6 @@ ehthumbs.db
 # Playwright end-to-end output
 test-results/
 playwright-report/
+
+# Local code knowledge graph (regenerated via `python -m graphify update .`)
+graphify-out/

@@ -1,10 +1,9 @@
 import React from 'react';
 import { API_BASE_URL } from '../../config';
+import { formatINR } from '../../format';
 import { TaxAuditLine, TaxVerification } from '../../types';
 
-export const formatINR = (value: number | null | undefined, digits = 0) =>
-  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: digits, minimumFractionDigits: digits })
-    .format(value || 0);
+export { formatINR };
 
 export const formatPct = (value: number | null | undefined) => `${(value ?? 0).toFixed(2)}%`;
 
